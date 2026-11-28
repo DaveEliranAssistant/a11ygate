@@ -4202,7 +4202,7 @@ async function redactedScreenshot(page, selectors = []) {
 import { createHash as createHash3 } from "node:crypto";
 
 // packages/cli/src/local-server.ts
-import { execFile as execFile2, spawn } from "node:child_process";
+import { execFile as execFile3, spawn } from "node:child_process";
 async function withLocalServer(options, cwd, env, work) {
   const child = options.start ? spawn(options.start, { cwd, env, shell: true, detached: process.platform !== "win32", stdio: "ignore" }) : void 0;
   let failure;
@@ -4222,7 +4222,7 @@ async function withLocalServer(options, cwd, env, work) {
     if (!child?.pid) return;
     if (process.platform === "win32") {
       await new Promise((resolve, reject) => {
-        execFile2("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, (error) => {
+        execFile3("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, (error) => {
           if (error && error.code !== 128) reject(error);
           else resolve();
         });
@@ -6900,7 +6900,7 @@ function pdfFooterTemplate(lang = DEFAULT_REPORT_LANG) {
 var PDF_HEADER_TEMPLATE = "<span></span>";
 
 // packages/cli/src/evidence.ts
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile4 } from "node:child_process";
 import { lstat as lstat2, mkdir as mkdir4, readdir as readdir2, readFile as readFile5, writeFile as writeFile5 } from "node:fs/promises";
 import path10 from "node:path";
 
@@ -7380,7 +7380,7 @@ function parseEvidenceArgs(argv2) {
 }
 function git(cwd, args) {
   return new Promise((resolve) => {
-    execFile3("git", args, { cwd, timeout: 5e3, windowsHide: true }, (error, stdout) => {
+    execFile4("git", args, { cwd, timeout: 5e3, windowsHide: true }, (error, stdout) => {
       resolve(error ? null : String(stdout ?? "").trim());
     });
   });
@@ -7399,7 +7399,7 @@ async function defaultGitCommitMeta(cwd, sha) {
 }
 function defaultGitHead(cwd) {
   return new Promise((resolve) => {
-    execFile3("git", ["rev-parse", "--verify", "HEAD"], { cwd, timeout: 5e3, windowsHide: true }, (error, stdout) => {
+    execFile4("git", ["rev-parse", "--verify", "HEAD"], { cwd, timeout: 5e3, windowsHide: true }, (error, stdout) => {
       const sha = String(stdout ?? "").trim();
       resolve(!error && /^[0-9a-f]{40,64}$/i.test(sha) ? sha.toLowerCase() : null);
     });
@@ -7703,7 +7703,7 @@ import path13 from "node:path";
 import { createInterface as createInterface2 } from "node:readline/promises";
 
 // packages/cli/src/review-manage.ts
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { readFile as readFile6 } from "node:fs/promises";
 import path12 from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -7722,7 +7722,7 @@ Every change is written atomically (temp file + rename). Earlier decisions are k
 baseline's history[] with who (git user.name, else "unknown"), when and the action.`;
 function gitUserName(cwd) {
   return new Promise((resolve) => {
-    execFile4("git", ["config", "user.name"], { cwd, timeout: 5e3 }, (error, stdout) => resolve(error ? "" : String(stdout).trim()));
+    execFile5("git", ["config", "user.name"], { cwd, timeout: 5e3 }, (error, stdout) => resolve(error ? "" : String(stdout).trim()));
   });
 }
 async function saveReviewBaseline(file, baseline, decisions, entries2, io = {}) {
