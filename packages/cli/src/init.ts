@@ -1,6 +1,5 @@
-import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
@@ -173,29 +172,12 @@ async function writeStarter(cwd: string, file: string, content: string, force: b
   if (info?.isSymbolicLink()) throw new Error(`${file}: refusing to replace a symlink or non-regular file.`);
   if (info && !force) { stdout(`Skipped existing ${file} (use --force to replace).\n`); return false; }
   if (info && !info.isFile()) throw new Error(`${file}: refusing to replace a symlink or non-regular file.`);
-  const exclusive = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
-  if (info) {
-    // --force never writes through the existing file: a hard link (another name for the same inode, such as a
-    // customer's root .gitlab-ci.yml) keeps its bytes. Write a fresh file beside it, then rename it over the name.
-    // Keep main's permission check: open the existing file for writing (no O_TRUNC, nothing written) so a read-only
-    // starter still fails with EACCES before any temporary file exists; rename alone only checks the directory.
-    await (await open(destination, constants.O_WRONLY | constants.O_NOFOLLOW)).close();
-    const temporary = path.join(parent, `.${parts.at(-1)!}.a11ygate-${randomBytes(6).toString('hex')}.tmp`);
-    try {
-      await writeFile(temporary, content, { encoding: 'utf8', flag: exclusive, mode: info.mode & 0o777 });
-      await chmod(temporary, info.mode & 0o777);
-      await rename(temporary, destination);
-    } catch (error) {
-      await unlink(temporary).catch(() => undefined);
-      throw error;
-    }
-  } else {
-    try {
-      await writeFile(destination, content, { encoding: 'utf8', flag: exclusive });
-    } catch (error) {
-      if (!force && (error as NodeJS.ErrnoException).code === 'EEXIST') { stdout(`Skipped existing ${file}.\n`); return false; }
-      throw error;
-    }
+  const flag = constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (force ? constants.O_TRUNC : constants.O_EXCL);
+  try {
+    await writeFile(destination, content, { encoding: 'utf8', flag });
+  } catch (error) {
+    if (!force && (error as NodeJS.ErrnoException).code === 'EEXIST') { stdout(`Skipped existing ${file}.\n`); return false; }
+    throw error;
   }
   stdout(`Wrote ${file}\n`);
   return true;
@@ -226,6 +208,18 @@ async function refuseGitlabRootAliases(cwd: string, files: readonly string[]) {
     if (info && info.dev === existing.dev && info.ino === existing.ino) {
       throw new Error(`${file} is a hard link to the existing ${GITLAB_ROOT_FILE}; refusing to write anything so ${GITLAB_ROOT_FILE} stays unchanged. Remove the link (or rename the file) and re-run init.`);
     }
+  }
+}
+
+/**
+ * Refuses before anything is written when the existing GitLab starter has other names (hard links, nlink > 1), with
+ * or without --force. --force rewrites starters in place (O_TRUNC, as on main), which would change every other name.
+ */
+async function refuseGitlabStarterHardLink(cwd: string) {
+  const file = CI_FILES.gitlab;
+  const info = await lstat(path.join(await realpath(cwd), file)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; return null; });
+  if (info?.isFile() && info.nlink > 1) {
+    throw new Error(`${file} is a hard link (it has ${info.nlink} names); refusing to write anything (also with --force) so the other names stay unchanged. Replace ${file} with a regular file that has one name (or remove it) and re-run init.`);
   }
 }
 
@@ -292,6 +286,7 @@ export async function runInit(argv: readonly string[], io: RunIo = {}): Promise<
     if (options.target === 'gitlab') {
       await refuseGitlabSymlinks(cwd);
       await refuseGitlabRootAliases(cwd, starterFiles);
+      await refuseGitlabStarterHardLink(cwd);
     }
     // Baselines deliberately retain baseline create's exclusive-create rule, even with --force.
     if (options.baseline) {

@@ -50,8 +50,9 @@ record `ciTarget`. When this key is present, `a11ygate doctor` checks that the
 corresponding file exists. You can set the key in an existing config.
 Existing files are skipped individually and init exits successfully. `--force`
 replaces regular starter files; it refuses symlink destinations and parents.
-It writes a new file and renames it over the old name, so it never writes through
-a hard link: another name for the same file keeps its contents.
+It rewrites the existing file in place, so every other name (hard link) of that
+file changes too. For GitLab, init refuses before writing anything if
+`.gitlab-ci.a11ygate.yml` is a hard link (see below).
 It never replaces a fingerprint baseline, even with `--force`.
 
 ### Config schema and validation
@@ -125,7 +126,8 @@ The branch and tag rules keep your branch and tag pipelines running.
 If the root `.gitlab-ci.yml` or `.gitlab-ci.a11ygate.yml` is a symlink (live or
 dangling, pointing anywhere), init refuses before writing anything, also with
 `--force`: it names the symlinked path, asks you to replace it with a regular file,
-and exits with code 2.
+and exits with code 2. The same happens when `.gitlab-ci.a11ygate.yml` exists and
+is a hard link (has more than one name), because `--force` rewrites it in place.
 
 If a root `.gitlab-ci.yml` already exists (a regular file or a directory), init
 leaves it unchanged and does not edit it, even with `--force`. (If a starter path is

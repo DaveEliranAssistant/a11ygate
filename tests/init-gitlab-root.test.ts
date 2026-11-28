@@ -231,33 +231,45 @@ describe('init never writes through a hard link (A11Y-R72, judge 1 of 2026-11-28
     }
   }));
 
-  it('--force replaces a hard-linked starter by rename, so the other name keeps its bytes (gitlab root absent)', async () => temporary(async (cwd) => {
+  // Fix round 2026-11-29 (owner option (i)): --force writes in place again, so a hard-linked GitLab starter is refused
+  // up front (it used to be replaced by rename). Covers baseline too: nothing, not even .a11ygate.yml, is written.
+  it.each([[[]], [['--pilot']], [['--baseline', 'scan.json']]])('refuses a hard-linked .gitlab-ci.a11ygate.yml (root absent) before writing anything, with and without --force %j', async (extra) => temporary(async (cwd) => {
     const other = path.join(cwd, 'other.yml');
     await writeFile(other, CUSTOMER);
     await link(other, path.join(cwd, JOBS));
-    const { code } = await init(cwd, '--force');
-    expect(code).toBe(0);
-    expect(await readFile(other, 'utf8')).toBe(CUSTOMER);
-    expect(load(await read(cwd, JOBS))).toHaveProperty('a11ygate');
-    expect((await stat(path.join(cwd, JOBS))).nlink).toBe(1);
+    if (extra.includes('--baseline')) await writeFile(path.join(cwd, 'scan.json'), '{}');
+    const before = await tree(cwd);
+    for (const flags of [['--force'], []]) {
+      const { code, out, err } = await init(cwd, ...extra, ...flags);
+      expect(code).toBe(2);
+      expect(err).toContain(`${JOBS} is a hard link (it has 2 names); refusing to write anything`);
+      expect(out).not.toContain('Wrote ');
+      expect(await tree(cwd)).toEqual(before);
+      expect(await readFile(other, 'utf8')).toBe(CUSTOMER);
+    }
   }));
 
+  // Owner option (i): github/jenkins/azure-devops keep main's in-place --force write, hard links included (no new refusal).
   it.each([
     ['github', '.github/workflows/a11ygate.yml'],
     ['jenkins', 'Jenkinsfile'],
     ['azure-devops', 'azure-pipelines.a11ygate.yml'],
-  ])('%s --force leaves the other name of a hard-linked starter or config untouched', async (target, file) => temporary(async (cwd) => {
+  ])('%s --force rewrites a hard-linked starter or config in place, exactly as on main', async (target, file) => temporary(async (cwd) => {
     await mkdir(path.join(cwd, path.dirname(file)), { recursive: true });
+    const inodes: Record<string, number> = {};
     for (const name of [file, '.a11ygate.yml']) {
       const other = path.join(cwd, `other-${path.basename(name)}`);
       await writeFile(other, CUSTOMER);
       await link(other, path.join(cwd, name));
+      inodes[name] = (await stat(other)).ino;
     }
     const c = capture(cwd);
     expect(await run(['init', '--yes', '--target', target, '--force'], c.io)).toBe(0);
     for (const name of [file, '.a11ygate.yml']) {
-      expect(await readFile(path.join(cwd, `other-${path.basename(name)}`), 'utf8')).toBe(CUSTOMER);
-      expect(await read(cwd, name)).toContain(AUTOMATED_TESTING_DISCLAIMER);
+      const written = await read(cwd, name);
+      expect(written).toContain(AUTOMATED_TESTING_DISCLAIMER);
+      expect(await readFile(path.join(cwd, `other-${path.basename(name)}`), 'utf8')).toBe(written);
+      expect((await stat(path.join(cwd, name))).ino).toBe(inodes[name]);
     }
     expect(c.out()).toContain(`Wrote ${file}\n`);
   }));
@@ -450,5 +462,90 @@ describe.skipIf(asRoot)('init --force refuses a read-only existing starter like 
     expect(await tmpFiles(cwd)).toEqual([]);
     // A GitLab run that fails here never gets as far as creating the root file.
     if (target === 'gitlab') await expect(lstat(path.join(cwd, ROOT))).rejects.toMatchObject({ code: 'ENOENT' });
+  }));
+});
+
+// Fix round 2026-11-29 (owner option (i)): --force rewrites existing starters in place with O_TRUNC, exactly as on main,
+// for every target. These tests fail if a temp file + rename replace comes back (new inode; needs a writable directory).
+const STARTERS = [['github', '.github/workflows/a11ygate.yml'], ['jenkins', 'Jenkinsfile'], ['gitlab', JOBS], ['azure-devops', 'azure-pipelines.a11ygate.yml']] as const;
+const OLD = '# customer starter\n';
+async function seed(cwd: string, files: readonly string[]) {
+  const inodes: Record<string, number> = {};
+  for (const file of files) {
+    await mkdir(path.dirname(path.join(cwd, file)), { recursive: true });
+    await writeFile(path.join(cwd, file), OLD);
+    inodes[file] = (await stat(path.join(cwd, file))).ino;
+  }
+  return inodes;
+}
+
+describe('init --force rewrites a regular starter in place (same inode, as on main)', () => {
+  it.each(STARTERS)('%s: %s and .a11ygate.yml keep their inode and get the new content', async (target, file) => temporary(async (cwd) => {
+    const inodes = await seed(cwd, [file, '.a11ygate.yml']);
+    const c = capture(cwd);
+    const code = await run(['init', '--yes', '--target', target, '--force'], c.io);
+    expect(code).toBe(0);
+    for (const name of [file, '.a11ygate.yml']) {
+      const after = await stat(path.join(cwd, name));
+      expect(after.ino).toBe(inodes[name]);
+      expect(after.nlink).toBe(1);
+      expect(await read(cwd, name)).toContain(AUTOMATED_TESTING_DISCLAIMER);
+      expect(c.out()).toContain(`Wrote ${name}\n`);
+    }
+  }));
+});
+
+// main (688f2a6) truncates in place, so a read-only project directory does not matter when the starter already exists.
+// Root and Windows do not enforce these directory modes, so the checks cannot fail there.
+describe.skipIf(asRoot || process.platform === 'win32')('init --force with a read-only (0555) project directory behaves as on main (skipped as root and on win32)', () => {
+  async function readOnlyDir(cwd: string, work: () => Promise<void>) {
+    await chmod(cwd, 0o555);
+    try { await work(); } finally { await chmod(cwd, 0o755); }
+  }
+
+  it.each(STARTERS.filter(([target]) => target !== 'gitlab'))('%s: existing writable %s is rewritten in place, exit 0', async (target, file) => temporary(async (cwd) => {
+    const inodes = await seed(cwd, [file, '.a11ygate.yml']);
+    await readOnlyDir(cwd, async () => {
+      const c = capture(cwd);
+      expect(await run(['init', '--yes', '--target', target, '--force'], c.io)).toBe(0);
+      expect(c.err()).toBe('');
+      for (const name of [file, '.a11ygate.yml']) {
+        expect((await stat(path.join(cwd, name))).ino).toBe(inodes[name]);
+        expect(await read(cwd, name)).toContain(AUTOMATED_TESTING_DISCLAIMER);
+      }
+    });
+  }));
+
+  it('gitlab, root .gitlab-ci.yml exists: starters rewritten in place, root unchanged, exit 2 with the snippet (option (a))', async () => temporary(async (cwd) => {
+    const inodes = await seed(cwd, [JOBS, '.a11ygate.yml']);
+    await writeFile(path.join(cwd, ROOT), '# customer root\n');
+    await readOnlyDir(cwd, async () => {
+      const { code, out, err } = await init(cwd, '--force');
+      expect(code).toBe(2);
+      expect(err).toContain(GITLAB_ROOT_SNIPPET);
+      expect(err).not.toContain('Could not initialize');
+      expect(out).toContain(`Wrote ${JOBS}\n`);
+      expect(await read(cwd, ROOT)).toBe('# customer root\n');
+      for (const name of [JOBS, '.a11ygate.yml']) {
+        expect((await stat(path.join(cwd, name))).ino).toBe(inodes[name]);
+        expect(await read(cwd, name)).toContain(AUTOMATED_TESTING_DISCLAIMER);
+      }
+    });
+  }));
+
+  it('gitlab, root .gitlab-ci.yml missing: starters rewritten in place, root cannot be created, exit 2 EACCES', async () => temporary(async (cwd) => {
+    const inodes = await seed(cwd, [JOBS, '.a11ygate.yml']);
+    await readOnlyDir(cwd, async () => {
+      const { code, out, err } = await init(cwd, '--force');
+      expect(code).toBe(2);
+      expect(err).toContain('Could not initialize A11yGate: EACCES: permission denied, open');
+      expect(err).toContain(ROOT);
+      expect(out).toContain(`Wrote ${JOBS}\n`);
+      await expect(lstat(path.join(cwd, ROOT))).rejects.toMatchObject({ code: 'ENOENT' });
+      for (const name of [JOBS, '.a11ygate.yml']) {
+        expect((await stat(path.join(cwd, name))).ino).toBe(inodes[name]);
+        expect(await read(cwd, name)).toContain(AUTOMATED_TESTING_DISCLAIMER);
+      }
+    });
   }));
 });
