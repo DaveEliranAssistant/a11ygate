@@ -2,7 +2,7 @@ export function helpText(): string {
   return `a11ygate — accessibility regression gate for axe-core JSON
 
 Usage:
-  a11ygate init [--yes] [--target github|jenkins] [--url <url>] [--crawl <n>] [--fail-on <impact>]
+  a11ygate init [--yes] [--target github|jenkins|gitlab|azure-devops] [--pilot] [--url <url>] [--crawl <n>] [--fail-on <impact>]
                        (see a11ygate init --help)
   a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]
   a11ygate config validate [file]   Check .a11ygate.yml against schema/a11ygate.schema.json
@@ -16,6 +16,10 @@ Usage:
   a11ygate [ci] --current <file> [--current <file>] [--baseline <file>] [options]
   a11ygate export tickets <scan.json|out-dir> --format csv|jira-csv|gh-md [--baseline <file>]
                        (see a11ygate export --help)
+  a11ygate prospect <url|scan-dir> | --from <scan-dir> (see prospect --help)
+  a11ygate outreach kit --prospect <prospect.yml> (see outreach kit --help)
+  a11ygate pilot report --kickoff <evidence.zip> --latest <evidence.zip> --criteria <file.yml>
+                       (see a11ygate pilot report --help)
   a11ygate estimate <url> [--max-pages <n>] [--out-dir <dir>] (see estimate --help)
   a11ygate scan <url> [--crawl [n]] [--fail-on <impact>] [--out-dir <dir>] [--format <fmt>]
                        (see a11ygate scan --help)

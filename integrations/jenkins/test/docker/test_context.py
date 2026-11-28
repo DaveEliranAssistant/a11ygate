@@ -26,6 +26,7 @@ def entry_points(source):
 
 
 def resolve(source, importer, spec):
+    spec = spec.removesuffix('?raw')
     if spec.startswith('@/'):
         base = source / spec[2:]
     elif spec.startswith('.'):
@@ -67,7 +68,15 @@ class BuildContext(unittest.TestCase):
             self.assertGreaterEqual(len(list(entry_points(source))), 1)
             self.assertEqual([str(m.relative_to(source)) for m in missing], [])
             relative = {str(f.relative_to(source)) for f in seen}
-            for required in ('schema/a11ygate.schema.json', 'schema/a11ygate.projects.schema.json', 'locales/en.json'):
+            for required in (
+                'schema/a11ygate.schema.json',
+                'schema/a11ygate.projects.schema.json',
+                'locales/en.json',
+                'config/pricing.json',
+                'config/own-hosts.json',
+                'integrations/gitlab/a11ygate.gitlab-ci.yml',
+                'integrations/azure-devops/a11ygate.yml',
+            ):
                 self.assertIn(required, relative)
             self.assertTrue(any(r.startswith('docs/perf/chromium-bench-') for r in relative))
             self.assertTrue((pathlib.Path(tmp) / 'Dockerfile').is_file())

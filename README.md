@@ -4,11 +4,11 @@ A11yGate turns axe-core JSON (for example from `@axe-core/playwright` in CI) int
 
 The gate fails only on **new** violations compared with a baseline. Fixed and still-open findings are reported. The default impact threshold is `serious`, so `serious` and `critical` fail the gate. `moderate` and `minor` do not.
 
-The scan tool runs in the browser at [https://a11ygate.vercel.app](https://a11ygate.vercel.app). There is no account, no payment, and scan files are not uploaded. The waitlist is the only form that sends data to the server, and only after consent. The same diff and gate power the CLI and the GitHub Action in this repository. The CLI is published on npm as `@qe-atlas/a11ygate@0.2.0` (the `next` tag: `npx @qe-atlas/a11ygate@next`). The `latest` tag remains 0.1.0 until a separate approval. The Action is published as `DaveEliranAssistant/a11ygate-action@v1`. The waitlist does not gate the CLI, the Action, or the browser demo.
+The scan tool runs in the browser at [https://a11ygate.vercel.app](https://a11ygate.vercel.app). There is no account, no payment, and scan files are not uploaded. The waitlist is the only form that sends data to the server, and only after consent. The same diff and gate power the CLI and the GitHub Action in this repository. The CLI on npm is `@qe-atlas/a11ygate@0.1.0`. Newer features are on `main`, not yet on npm. The Action is published as `DaveEliranAssistant/a11ygate-action@v1`. The waitlist does not gate the CLI, the Action, or the browser demo.
 
 **Informational only. Not legal advice. Not a certification of EAA compliance.** Automated checks cover only part of WCAG; this is evidence, not certification.
 
-Contents: [5-minute quickstart](#5-minute-quickstart) · [Features](#features) · [CI matrix](#ci-matrix) · [Troubleshooting](#troubleshooting) · [What A11yGate does not do](#what-a11ygate-does-not-do) · [Known limits](docs/known-limits.md) · [Docs index](docs/README.md) · [Reference](#web-app)
+Contents: [5-minute quickstart](#5-minute-quickstart) · [Features](#features) · [CI matrix](#ci-matrix) · [Troubleshooting](#troubleshooting) · [What A11yGate does not do](#what-a11ygate-does-not-do) · [Pilot](#pilot) · [Known limits](docs/known-limits.md) · [Docs index](docs/README.md) · [Reference](#web-app)
 
 Every code block in this README is included from a file that a test runs or checks; [`tests/readme-docs.test.ts`](tests/readme-docs.test.ts) fails on drift.
 
@@ -40,7 +40,7 @@ Next, point `--current` at your own axe JSON. One way to produce it is a Playwri
 
 ## Features
 
-Merged on `main`. Features after 0.2.0 are not yet published to npm; they are listed under "Unreleased" in the [CHANGELOG](packages/cli/CHANGELOG.md#unreleased), with [upgrade notes](packages/cli/CHANGELOG.md#upgrade-notes). Everything beyond the axe-only gate and scan is opt-in. Recorded gaps for each feature are in [known limits](docs/known-limits.md); the [docs index](docs/README.md) lists every guide.
+Merged on `main`. npm serves 0.1.0; 0.2.0 and the features listed under "Unreleased" in the [CHANGELOG](packages/cli/CHANGELOG.md#unreleased) are not published to npm (see the [upgrade notes](packages/cli/CHANGELOG.md#upgrade-notes)). Everything beyond the axe-only gate and scan is opt-in. Recorded gaps for each feature are in [known limits](docs/known-limits.md); the [docs index](docs/README.md) lists every guide.
 
 - **Regression gate** for axe-core JSON (`a11ygate ci`, the default command): fails only on new findings at or above the threshold; JSON, Markdown, JUnit, SARIF and GitLab Code Quality output.
 - **Live-site scan** (`a11ygate scan <url>`): headless Chromium with axe-core by default, HTML report v2, crawler budgets, sitemap, include/exclude globs and robots.txt ([CLI reference](packages/cli/README.md#live-site-scan-a11ygate-scan)). Opt-in engines: HTML_CodeSniffer, IBM Equal Access, Lighthouse ([engines](docs/engines.md)).
@@ -88,6 +88,18 @@ Malformed input files (`.a11ygate.yml`, fingerprint baseline, interactions, `--s
 ## What A11yGate does not do
 
 A11yGate is an automated regression gate. It does not do a manual accessibility audit, it does not test with assistive technology (screen readers, switch access, voice control, magnifiers), it does not give legal advice, and it does not certify anything. Details and other limits: [docs/what-a11ygate-does-not-do.md](docs/what-a11ygate-does-not-do.md).
+
+## Pilot
+
+A11yGate is offered as a free 21-day pilot ($0, no payment details collected), followed by an optional $990 per year subscription by explicit written acceptance. Price and pilot length come from [`config/pricing.json`](config/pricing.json). The public price and pilot offer on the web app stay off until the owner sets `A11YGATE_PRICING_ENABLED=1` ([billing setup](docs/billing-setup.md)).
+
+The pilot path uses existing CLI commands: `a11ygate prospect --from <scan-dir>` (prospect summary), `a11ygate init --pilot` (starter files and success criteria for GitHub, GitLab, Azure DevOps or Jenkins), `a11ygate scan`, `a11ygate baseline create`, `a11ygate evidence pack` and `a11ygate pilot report` (pilot results and a draft quote). [`tests/pilot-funnel.test.ts`](tests/pilot-funnel.test.ts) runs the whole path offline on fixtures. No command sends anything to a prospect or customer.
+
+- [Pilot onboarding kit](docs/pilot/README.md): quickstart, kickoff checklist, success criteria and a pilot terms draft (needs review before use).
+- [Owner runbook](docs/pilot/owner-runbook.md): per-pilot steps and the owner decisions still open.
+- [10-minute demo script](docs/pilot/demo-script.md).
+
+Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## Web app
 
@@ -145,7 +157,7 @@ Write one file per page. Parallel tests will not collide, and the CLI accepts re
 
 ## CLI
 
-The npm package in `packages/cli` is `@qe-atlas/a11ygate`. The command name is still `a11ygate`. `@qe-atlas/a11ygate@0.2.0` is on the npm `next` tag (`npx @qe-atlas/a11ygate@next`). The `latest` tag is still 0.1.0, so bare `npx @qe-atlas/a11ygate` currently runs 0.1.0. Inside a checkout of this repo, after `npm install`, `npx` runs the local bin instead. The `fixtures/` paths in the quickstart exist only in a checkout.
+The npm package in `packages/cli` is `@qe-atlas/a11ygate`. The command name is still `a11ygate`. npm has only `@qe-atlas/a11ygate@0.1.0` (`latest`), so bare `npx @qe-atlas/a11ygate` runs 0.1.0. Newer features are on `main`, not yet on npm. Inside a checkout of this repo, after `npm install`, `npx` runs the local bin instead. The `fixtures/` paths in the quickstart exist only in a checkout.
 
 The [quickstart](#5-minute-quickstart) runs the demo fixtures. For your own files, [`examples/cli/usage.sh`](examples/cli/usage.sh) (executed by `npm test` against generated axe JSON):
 

@@ -11,6 +11,8 @@ import { runBaseline } from './baseline';
 import { runReview } from './review';
 import { runEvidence } from './evidence';
 import { runTrend } from './trend';
+import { runOutreach } from './outreach';
+import { runPilot } from './pilot';
 import { runDoctor } from './doctor';
 import { runInit } from './init';
 import { runConfig } from './config';
@@ -31,8 +33,11 @@ import { formatFileName, formatReportFromGate } from '@/lib/report-formats';
 
 import { loadEffectiveConfig } from './effective-config';
 import { debugDetail } from './fatal';
+import { runProspect } from './prospect';
 import { runEstimate } from './estimate';
 import { runExport } from './export';
+
+declare const A11YGATE_PILOT_VERSION_SUFFIX: string;
 
 export type RunIo = {
   cwd?: string;
@@ -172,10 +177,13 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
   if (argv[0] === 'review') return runReview(argv.slice(1), io);
   if (argv[0] === 'report' && argv[1] === 'pdf') return runReportPdf(argv.slice(2), io);
   if (argv[0] === 'report') return runReport(argv.slice(1), io);
+  if (argv[0] === 'prospect') return runProspect(argv.slice(1), { ...io, version: await readVersion() });
   if (argv[0] === 'estimate') return runEstimate(argv.slice(1), io);
   if (argv[0] === 'export') return runExport(argv.slice(1), io);
   if (argv[0] === 'scan') return runScan(argv.slice(1), { ...io, version: await readVersion() });
   if (argv[0] === 'evidence') return runEvidence(argv.slice(1), { ...io, version: await readVersion() });
+  if (argv[0] === 'outreach') return runOutreach(argv.slice(1), io);
+  if (argv[0] === 'pilot') return runPilot(argv.slice(1), io);
   if (argv[0] === 'trend') return runTrend(argv.slice(1), io);
 
   if (argv[0] === 'ci' && argv.some(arg => arg === '--projects' || arg.startsWith('--projects='))) {
@@ -199,7 +207,8 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     return 0;
   }
   if (options.version) {
-    stdout(`${await readVersion()}\n`);
+    const suffix = typeof A11YGATE_PILOT_VERSION_SUFFIX === 'string' ? A11YGATE_PILOT_VERSION_SUFFIX : '';
+    stdout(`${await readVersion()}${suffix}\n`);
     return 0;
   }
   if (options.current.length === 0) {

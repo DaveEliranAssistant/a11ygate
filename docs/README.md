@@ -21,6 +21,9 @@ Start with the [README](../README.md) (quickstart, CI matrix, troubleshooting su
 - [Bitbucket Pipelines](integrations/bitbucket.md)
 - [Framework recipes](recipes/README.md): [Next.js](recipes/nextjs.md), [Vite + React](recipes/vite-react.md), [Angular](recipes/angular.md), [Storybook](recipes/storybook.md)
 - [Troubleshooting](troubleshooting.md): `doctor` messages and gate exit-2 errors
+- [Pilot onboarding kit](pilot/README.md): 30-minute quickstart, kickoff checklist, success-criteria template and a pilot terms draft (draft: needs review before use)
+- [Outreach kit](pilot/outreach/README.md): DRAFT message templates for warm intros through conversion (Eliran sends each one himself; never sent automatically)
+- [Owner runbook](pilot/owner-runbook.md): per-pilot steps from prospect scan to checkout link or invoice, with every open owner decision as a checkbox
 
 ## Scanning and configuration
 
@@ -31,6 +34,7 @@ Start with the [README](../README.md) (quickstart, CI matrix, troubleshooting su
 - [Incremental scans](../packages/cli/README.md#incremental-scans-a11y-r60)
 - [Multi-project CI runs](../packages/cli/README.md#multi-project-ci-runs)
 - [Pilot scoping dry run (`a11ygate estimate`)](../packages/cli/README.md#pilot-scoping-dry-run-a11y-r55)
+- [10-minute demo script](pilot/demo-script.md): scripted local demo of the gate catching one new regression, with talk track and objections
 
 ## Reports, exports and evidence
 
@@ -46,7 +50,7 @@ Start with the [README](../README.md) (quickstart, CI matrix, troubleshooting su
 
 ## Releases and design
 
-- [0.2.0 upgrade notes](releases/0.2.0-upgrade-notes.md) and [0.2.0 readiness](releases/0.2.0-readiness.md)
-- [Unreleased upgrade notes](../packages/cli/CHANGELOG.md#upgrade-notes) (changes on `main` after 0.2.0)
+- [0.2.0 upgrade notes](releases/0.2.0-upgrade-notes.md) and [0.2.0 readiness](releases/0.2.0-readiness.md); [0.2.0 readiness refresh, 2026-11](releases/0.2.0-readiness-refresh-2026-11.md) (0.2.0 is not published yet)
+- [Upgrade notes under "Unreleased" in the CHANGELOG](../packages/cli/CHANGELOG.md#upgrade-notes) (changes on `main` after 0.2.0)
 - [Design draft: model-written fix PRs](design/model-written-fix-prs.md) (not a commitment to ship)
 - [Show HN draft](outreach/show-hn-draft.md) (outreach draft)

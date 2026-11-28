@@ -2,12 +2,16 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CiCommands } from '@/components/CiCommands';
+import { pilotRequestText } from '@/lib/pilot-offer';
 import {
+  PILOT_REQUEST_INTRO,
+  PILOT_REQUEST_PENDING,
+  PILOT_REQUEST_SUCCESS,
   WAITLIST_INVALID,
   WAITLIST_SUCCESS,
   WAITLIST_UNAVAILABLE,
 } from '@/lib/waitlist/messages';
-import { validateWaitlistInput, type WaitlistFields } from '@/lib/waitlist/validate';
+import { validateWaitlistInput, type WaitlistFields, type WaitlistVariant } from '@/lib/waitlist/validate';
 
 type Phase = 'loading' | 'unavailable' | 'ready' | 'done';
 
@@ -16,7 +20,10 @@ type ApiError = {
   fields?: WaitlistFields;
 };
 
-export function WaitlistForm() {
+export function WaitlistForm({ variant = 'waitlist' }: { variant?: WaitlistVariant } = {}) {
+  const isPilot = variant === 'pilot';
+  const submitText = isPilot ? pilotRequestText : 'Join the waitlist';
+  const pendingText = isPilot ? PILOT_REQUEST_PENDING : 'Joining…';
   const [phase, setPhase] = useState<Phase>('loading');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('');
@@ -56,6 +63,7 @@ export function WaitlistForm() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const validated = validateWaitlistInput({
+      variant,
       email,
       role,
       company,
@@ -87,6 +95,7 @@ export function WaitlistForm() {
           company,
           consent,
           company_website: honeypot,
+          ...(isPilot ? { variant } : {}),
         }),
       });
       const body = (await response.json().catch(() => ({}))) as ApiError;
@@ -109,8 +118,17 @@ export function WaitlistForm() {
 
   return (
     <section className="waitlist" aria-labelledby="waitlist-heading">
-      <h2 id="waitlist-heading">Join the waitlist</h2>
-      <p>Product updates only. Scan files stay in this browser.</p>
+      {isPilot ? (
+        <>
+          <h2 id="waitlist-heading">{submitText}</h2>
+          <p>{PILOT_REQUEST_INTRO}</p>
+        </>
+      ) : (
+        <>
+          <h2 id="waitlist-heading">Join the waitlist</h2>
+          <p>Product updates only. Scan files stay in this browser.</p>
+        </>
+      )}
       {phase === 'done' ? null : (
         <p>
           You do not need to wait. <a href="#ci-setup">Run it in CI now</a>.
@@ -125,7 +143,7 @@ export function WaitlistForm() {
       {phase === 'done' ? (
         <>
           <p ref={successRef} id="waitlist-success" role="status" tabIndex={-1}>
-            {WAITLIST_SUCCESS}
+            {isPilot ? PILOT_REQUEST_SUCCESS : WAITLIST_SUCCESS}
           </p>
           <h3>Run it in CI now</h3>
           <CiCommands stepHeading="h4" />
@@ -219,7 +237,7 @@ export function WaitlistForm() {
           ) : null}
           <div className="row-actions">
             <button type="submit" className="primary" disabled={pending}>
-              {pending ? 'Joining…' : 'Join the waitlist'}
+              {pending ? pendingText : submitText}
             </button>
           </div>
         </form>

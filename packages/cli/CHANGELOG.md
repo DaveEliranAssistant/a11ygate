@@ -8,6 +8,30 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
+- **A11Y-R78:** `a11ygate outreach kit` renders private prospect drafts, an HTML/PDF one-pager and sample results offline. `a11ygate prospect --outreach-data` opts into saving scan data with its approval manifest for kit generation.
+
+### Pilot funnel (A11Y-R63 to A11Y-R70)
+
+Everything needed to take one lead from a prospect scan to a pilot and a quote. The package version is unchanged (**0.2.0**) and nothing is published. Public price and pilot UI stay off until the owner turns on `A11YGATE_PRICING_ENABLED`. Owner decisions still open are listed as checkboxes in the [owner runbook](../../docs/pilot/owner-runbook.md).
+
+- **A11Y-R63:** flag-gated pricing: `config/pricing.json` ($990 per year, free 21-day pilot) with its schema, a `/pricing` page that returns 404 while `A11YGATE_PRICING_ENABLED` is off, an optional hosted checkout link from `A11YGATE_CHECKOUT_URL`, and [billing setup](../../docs/billing-setup.md) owner steps ([#82](https://github.com/DaveEliranAssistant/a11ygate/pull/82)).
+- **A11Y-R64:** web app: CI-gate offer and pilot request button behind the pricing flag (`A11YGATE_PILOT_REQUEST_URL` or the waitlist form), and the npm claim corrected to the published 0.1.0 ([#83](https://github.com/DaveEliranAssistant/a11ygate/pull/83)).
+- **A11Y-R65:** CLI init supports GitLab and Azure DevOps starters, optional pilot kickoff files (`init --pilot`), and doctor checks for configured CI starter files ([#88](https://github.com/DaveEliranAssistant/a11ygate/pull/88)).
+- **A11Y-R66:** [pilot onboarding kit](../../docs/pilot/README.md): quickstart, kickoff checklist, success-criteria template and schema, and a pilot terms draft that needs legal review ([#86](https://github.com/DaveEliranAssistant/a11ygate/pull/86)).
+- **A11Y-R67:** `a11ygate prospect <url> | --from <scan-dir>` writes a prospect summary (HTML and PDF) and manifest; URLs outside `config/own-hosts.json` need `--authorized-by` and `--authorization-note`; `--offer` adds the price from config ([#84](https://github.com/DaveEliranAssistant/a11ygate/pull/84)).
+- **A11Y-R68:** 10-minute [demo script](../../docs/pilot/demo-script.md) with a fixture app, scripted run and talk track ([#87](https://github.com/DaveEliranAssistant/a11ygate/pull/87)).
+- **A11Y-R69:** `a11ygate pilot report` writes pilot results and a draft renewal quote (HTML and PDF) from evidence packs and the success criteria; evidence packs may include `a11ygate-pilot-evidence.json` ([#89](https://github.com/DaveEliranAssistant/a11ygate/pull/89)).
+- **A11Y-R70:** offline end-to-end funnel test (`tests/pilot-funnel.test.ts`), [owner runbook](../../docs/pilot/owner-runbook.md) and README “Pilot” section (docs and tests only).
+- **A11Y-R71:** Jenkins Docker e2e build context includes `config/` ([#85](https://github.com/DaveEliranAssistant/a11ygate/pull/85)).
+
+#### Pilot funnel: open items
+
+- No payment-provider account, product, checkout URL or tax setup: owner actions (A11Y-R63).
+- Public price and pilot offer are not switched on in production: owner approval (A11Y-R64).
+- No npm publish of 0.2.0 and no version bump: owner action (`npm login`).
+- The pilot terms and quote wording have no legal or tax review yet; no invoice issuer details.
+- Nothing is sent to prospects or customers by any command; Eliran sends reports and quotes by hand.
+
 Consolidated in A11Y-R62: every task from A11Y-R23 to A11Y-R61 that merged to `main`, with its pull request. The package version is unchanged (**0.2.0**, npm `next` only) and nothing here is published yet. Known gaps recorded for these tasks are collected in [Known limits](../../docs/known-limits.md).
 
 ### Not included
@@ -66,6 +90,10 @@ New opt-in commands and flags, all default off (see `a11ygate <command> --help`)
 - Benchmark v2: `npm run bench` now samples peak RSS of the whole process tree (the Node CLI plus every Chromium descendant, every 250 ms with `ps`, same columns on macOS and Linux), caps each run with `npm run bench -- --max-run-ms <ms>` and records a run that hits the cap as "not completed" with no throughput figure, can refuse to start runs after a time with `npm run bench -- --no-new-cell-after <time>`, and saves results after every run. Recorded on the Mac: 500 pages × {axe, all engines} × concurrency {1, 2, 4} in [docs/perf/bench-v2.md](../../docs/perf/bench-v2.md), with the sizing table updated. Not part of `npm test` or CI (A11Y-R49, [#79](https://github.com/DaveEliranAssistant/a11ygate/pull/79)).
 
 ### Added: reports and exports
+
+- `a11ygate pilot report` compares kickoff and latest evidence packs, evaluates recorded pilot criteria, and writes local HTML and PDF results and a draft renewal quote (A11Y-R69). See the [pilot closeout guide](../../docs/pilot/README.md#close-out-a-pilot).
+
+- `a11ygate prospect <url|scan-dir>` and `prospect --from <scan-out-dir>` write a short HTML and PDF summary with prioritized issues, CI guidance, and a scope manifest. Third-party URL scans require recorded authorization. `--offer` includes the price and pilot from the billing config (A11Y-R67).
 
 - Likely shared components: repeated template findings are grouped across pages in HTML report v2, JSON and SARIF related locations. Totals and gate results are unchanged; groups are heuristics needing human review (A11Y-R29, [#45](https://github.com/DaveEliranAssistant/a11ygate/pull/45)).
 - Report strings for HTML report v2 and the Markdown / CLI summary now come from a message catalog (`locales/en.json`, `{var}` format). `a11ygate scan --report-lang en` is the default and only shipped language; the output is byte-identical to before. The pseudo-locales `en-XA` (accented, expanded) and `ar-XB` (right-to-left, `dir="rtl"`) are for layout testing only. The disclaimer and legal wording are never translated. See `docs/report-locales.md` for how a human translator adds a locale (A11Y-R58, [#70](https://github.com/DaveEliranAssistant/a11ygate/pull/70)).

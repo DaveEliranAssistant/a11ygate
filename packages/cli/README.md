@@ -4,13 +4,28 @@ Command-line accessibility regression gate for [axe-core](https://github.com/deq
 
 Licensed under the [MIT License](LICENSE).
 
-See the [changelog](CHANGELOG.md) and [upgrade notes](../../docs/releases/0.2.0-upgrade-notes.md) for 0.2.0. The npm `latest` tag remains 0.1.0 until a separate approval; 0.2.0 is intended for the `next` tag only.
+See the [changelog](CHANGELOG.md) and [upgrade notes](../../docs/releases/0.2.0-upgrade-notes.md) for 0.2.0. To see which versions npm serves, run `npm view @qe-atlas/a11ygate versions dist-tags`.
 
 ## Usage
 
+The regression gate below works with every published version, including 0.1.0:
+
 ```bash
 npx @qe-atlas/a11ygate --current axe.json --baseline a11y/baseline.json
-npx @qe-atlas/a11ygate ci --current axe.json --baseline a11y/baseline.json --format junit,sarif --out-dir a11y
+```
+
+`--format`, `--out-dir` and every subcommand other than `ci` (for example `scan`, `init`, `doctor`, `baseline`, `report`, `evidence`, `prospect` and `pilot`) need 0.2.0 or later. Check the version you run with `a11ygate --version`, and the versions npm serves with `npm view @qe-atlas/a11ygate versions`. If npm does not serve 0.2.0 or later, install the CLI as described in the pilot quickstart.
+
+If you installed the [pilot tarball](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/pilot/quickstart.md#1-install-the-tarball-you-received-5-minutes) into your project's `node_modules`, run the installed CLI without fetching from the registry:
+
+```bash
+npx --no-install a11ygate ci --current axe.json --baseline a11y/baseline.json --format junit,sarif --out-dir a11y
+```
+
+If you use a [source build](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/pilot/quickstart.md#source-build-fallback), it is not installed into `node_modules`, so run its built file with Node. Replace `<path-to-checkout>` with the path to your a11ygate checkout:
+
+```bash
+node <path-to-checkout>/packages/cli/dist/cli.mjs ci --current axe.json --baseline a11y/baseline.json --format junit,sarif --out-dir a11y
 ```
 
 `a11ygate ci` is the same gate as the default command. `--format` writes machine-readable reports for CI systems (JUnit XML for Jenkins, SARIF 2.1.0 for GitHub code scanning). Every report includes this disclaimer: "Automated testing only. Not a WCAG audit, certification or legal advice."
@@ -96,7 +111,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 For tested localhost apps, see the [Next.js, Vite + React, Angular and Storybook recipes](../../docs/recipes/README.md). The source CLI supports `scan <loopback-url> --start "npm start" --wait-on <loopback-url>`: start a trusted command, wait for HTTP 2xx, then stop the entire started process tree after success, failure, readiness timeout, or SIGINT/Ctrl+C/SIGTERM. Windows uses `taskkill /T /F`; macOS/Linux terminate the owned process group, then force-kill it after a short grace period. Signal exits wait for cleanup (130 for SIGINT, 143 for SIGTERM). `--timeout-ms` bounds readiness and each page. Use `--storybook <loopback-index.json-url>` to scan every story iframe; it cannot be combined with crawl budgets, sitemaps or filters.
 
-Unreleased source build: published `0.1.0` does not include `scan`. It loads real pages in headless Chromium and runs axe-core with the WCAG 2.0/2.1/2.2 A and AA tags plus `best-practice`.
+Needs 0.2.0 or later. It loads real pages in headless Chromium and runs axe-core with the WCAG 2.0/2.1/2.2 A and AA tags plus `best-practice`.
 
 ```bash
 npm install --save-dev playwright @axe-core/playwright && npx playwright install chromium
@@ -165,7 +180,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## Evidence pack (`a11ygate evidence pack`)
 
-Unreleased source build. Bundles one scan's local outputs into a single zip. It reads only files already written by `a11ygate scan --out-dir`; it does not scan, crawl or use the network.
+Needs 0.2.0 or later. Bundles one scan's local outputs into a single zip. It reads only files already written by `a11ygate scan --out-dir`; it does not scan, crawl or use the network.
 
 ```bash
 node packages/cli/dist/cli.mjs evidence pack --from a11y-scan --out a11y-evidence.zip --commit "$(git rev-parse HEAD)"
@@ -185,7 +200,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## Trend report (`a11ygate trend`)
 
-Unreleased source build. Builds a history from a directory of evidence packs, for example one pack per monthly scan. It reads only `manifest.json` and `scan/a11ygate-scan.json` from each pack; it does not scan, crawl or use the network.
+Needs 0.2.0 or later. Builds a history from a directory of evidence packs, for example one pack per monthly scan. It reads only `manifest.json` and `scan/a11ygate-scan.json` from each pack; it does not scan, crawl or use the network.
 
 ```bash
 node packages/cli/dist/cli.mjs trend a11y-evidence/ --out-dir a11y-trend
@@ -239,6 +254,24 @@ Saved scans can be compared with `a11ygate report <scan.json|out-dir> --baseline
 See [baseline mode](../../docs/baseline-mode.md) for examples and exporter behavior.
 The separate `a11ygate [ci] --baseline <axe.json>` format remains unchanged.
 
+### Prospect summary (A11Y-R67)
+
+Run `a11ygate prospect <url> --max-pages 5 --company "Company name"` to write a
+short HTML and PDF summary and `prospect-manifest.json` in `prospect-out`.
+Use `--out-dir <dir>` to choose the destination. The live scan defaults to one
+page and accepts a cap from 1 to 20. It uses axe, follows robots.txt and stays
+on the starting origin. The command bypasses repository scan configuration,
+including authentication and interaction settings.
+
+For hosts outside [the exact allowlist](../../config/own-hosts.json), supply
+`--authorized-by <name> --authorization-note <text>` before scanning. Both values
+appear in the manifest and report footer. Use
+`a11ygate prospect --from <scan-out-dir>` or pass the saved scan directory
+positionally to generate the same artifacts offline. Both modes need Playwright
+Chromium for PDF output. Use `--offer` to include the configured price and pilot.
+
+Automated testing only. Not a WCAG audit, certification or legal advice.
+
 
 ### Preflight
 
@@ -251,13 +284,14 @@ for read-only probes, unknown results, supported config and setup instructions.
 
 Automated testing only. Not a WCAG audit, certification or legal advice.
 
-## Starter CI setup (source build)
+## Starter CI setup (`a11ygate init`)
 
 Run `a11ygate init` for prompts or `a11ygate init --yes --target github` for a
-non-interactive starter. Use `--target jenkins` for the shared-library pipeline.
+non-interactive starter. Other targets are `jenkins`, `gitlab`, and `azure-devops`.
+Add `--pilot` for success criteria, a kickoff checklist link, and setup commands.
 Existing files are skipped; `--force` replaces regular starter files. See the
 [init guide](../../docs/integrations/init.md) for flags, baseline opt-in, and local
-application startup prerequisites. Published 0.1.0 does not include this command.
+application startup prerequisites. Needs 0.2.0 or later.
 
 ### GitLab Code Quality
 
