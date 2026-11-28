@@ -30,5 +30,5 @@ export const GITLAB_ROOT_TEMPLATE = `# ${AUTOMATED_TESTING_DISCLAIMER}
 ${GITLAB_ROOT_SNIPPET}`;
 
 export function gitlabRootLeftUnchanged(): string {
-  return `Left existing ${GITLAB_ROOT_FILE} unchanged (init never edits it). GitLab creates merge request pipelines only when the root ${GITLAB_ROOT_FILE} itself has a merge_request_event rule; an include alone is not enough. The other starter files were written as usual. Add this to ${GITLAB_ROOT_FILE} yourself (merge it into an existing include: list or workflow: rules), then open a test merge request:\n${GITLAB_ROOT_SNIPPET}`;
+  return `Left existing ${GITLAB_ROOT_FILE} unchanged (init never edits it). GitLab creates merge request pipelines only when the root ${GITLAB_ROOT_FILE} itself has a merge_request_event rule; an include alone is not enough. The other starter files were written as usual. Add this to ${GITLAB_ROOT_FILE} yourself, then open a test merge request. Add the local entry to your include: list. If the file has no workflow: rules, paste the workflow: block as is. If it already has workflow: rules, add only the merge_request_event rule to that list, after your own when: never exclusion rules and before any catch-all rule (GitLab uses the first matching rule):\n${GITLAB_ROOT_SNIPPET}`;
 }

@@ -135,9 +135,11 @@ a hard link to that root file, init refuses before writing anything and exits wi
 code 2.) Otherwise it still writes the
 other starter files as usual (including `--pilot` files), then prints the snippet
 above to stderr and exits with code 2. Paste the snippet into your root file
-yourself: add the `local` entry to your `include:` list, and make the
-`merge_request_event` rule the first entry of your `workflow: rules` (keep your own
-rules below it; GitLab uses the first matching rule). You do not need to re-run
+yourself: add the `local` entry to your `include:` list. If the file has no
+`workflow: rules`, paste the `workflow:` block as is. If it already has
+`workflow: rules`, add only the `merge_request_event` rule to that list, after your
+own `when: never` exclusion rules and before any catch-all rule (GitLab uses the
+first matching rule, so a rule placed first would bypass your exclusions). You do not need to re-run
 init afterwards. A re-run on a repository where init already created the root file
 also exits with code 2, because that file now exists. The job runs on merge
 requests and publishes Code Quality and JUnit reports. See the

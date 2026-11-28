@@ -132,6 +132,8 @@ describe('init --target gitlab never writes an existing root .gitlab-ci.yml (A11
       expect(err).toContain(`Left existing ${ROOT} unchanged`);
       expect(err).toContain(`\n${GITLAB_ROOT_SNIPPET}`);
       expect(err).toMatch(/include alone is not enough/);
+      expect(err).toContain('If it already has workflow: rules, add only the merge_request_event rule to that list, after your own when: never exclusion rules and before any catch-all rule');
+      expect(err).not.toMatch(/first entry/);
       expect(out).not.toContain(`Wrote ${ROOT}`);
       expect(out).not.toContain('Open a test merge request');
       // The other starter files are still written.
@@ -302,6 +304,10 @@ function gitlabDocProblems(text: string): string[] {
   if (/Add this entry to your \.gitlab-ci\.yml include list|add the generated local include entry|add the printed `include:` entry yourself|include (hint|entry) is enough/i.test(text)) problems.push('claims an include hint alone is enough');
   // Wording from the superseded in-place editor: init never edits an existing root file.
   if (/(init|it)`? (adds|inserts|extends|edits|updates|merges)[^.]*(existing|your) (root )?`?\.gitlab-ci\.yml|Updated \.gitlab-ci\.yml|only inserts (what is missing|lines)|extended with the include/i.test(text)) problems.push('claims init edits an existing .gitlab-ci.yml');
+  // GitLab uses the first matching workflow rule: in an existing list the MR rule must follow the customer's exclusions.
+  const placement = text.replace(/\s+/g, ' ');
+  if (!/after your own `when: never` exclusion rules and before any catch-all rule/.test(placement)) problems.push('does not say to add the MR rule after existing when: never exclusions');
+  if (/merge_request_event`? rule (the |as the )?first entry|first entry of your `?workflow/i.test(placement)) problems.push('tells users to put the MR rule first in existing workflow rules');
   return problems;
 }
 
@@ -330,6 +336,8 @@ describe('GitLab docs describe the root merge request rule (A11Y-R72)', () => {
       ['claims in-place edit', `${good}\nWith an existing root file, init adds the include and the rule to your existing \`.gitlab-ci.yml\`.`],
       ['old updated message', `${good}\nIt prints \`Updated .gitlab-ci.yml: ...\`.`],
       ['no exit 2 note', good.replaceAll('exits with code 2', 'exits')],
+      ['MR rule first in existing rules', good.replace(/add only the\s+`merge_request_event` rule to that list, after your\s+own `when: never` exclusion rules and before any catch-all rule/, 'make the `merge_request_event` rule the first entry of your `workflow: rules`')],
+      ['no placement note', good.replace(/after your\s+own `when: never` exclusion rules and before any catch-all rule/, 'anywhere')],
     ];
     for (const [name, text] of planted) expect(gitlabDocProblems(text), name).not.toEqual([]);
   });
