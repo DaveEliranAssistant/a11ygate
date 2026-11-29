@@ -5,8 +5,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createZip } from '../lib/evidence/zip';
 import {
-  evidencePackHostProblems, fileHostProblems, htmlFragmentProblems, isScannedOk, jsonHostProblems, markdownFragmentProblems, readZipEntries, SAMPLE_HOST,
-  scannedUrls, textHostProblems, urlTokens, type Entry,
+  canCarryAuthority, evidencePackHostProblems, fileHostProblems, htmlFragmentProblems, isScannedOk, jsonHostProblems, markdownFragmentProblems, readZipEntries, SAMPLE_HOST,
+  numericIpProblems, resolvedForeignHost, scannedUrls, textHostProblems, urlTokens, type Entry,
 } from './sample-hosts';
 
 const dir = path.join(__dirname, '..', 'docs', 'samples');
@@ -26,7 +26,8 @@ const withEntry = (entries: Entry[], name: string, edit: (s: string) => string):
   return { path: e.path, data: Buffer.from(next) };
 });
 
-describe('sample pack host check (A11Y-R79 c)', () => {
+// A11Y-R82 rerun: the parsed check takes ~0.5 s per evidence pack; several packs per test exceed the 5 s default under load.
+describe('sample pack host check (A11Y-R79 c)', { timeout: 60_000 }, () => {
   it('the committed evidence pack (every entry, incl. engines/axe.json) has only demo-app scanned URLs', async () => {
     const entries = await packEntries();
     expect(entries.map((e) => e.path)).toContain('engines/axe.json');
@@ -420,7 +421,7 @@ describe('sample pack host check (A11Y-R79 c)', () => {
     // And a missing Start URL in report.md / JUnit startUrl property.
     expect(evidencePackHostProblems(withEntry(entries, 'report.md', (s) => s.replace(/^- Start URL: .*\n/m, '')))).toContain(`${PACK}report.md: no Start URL field found`);
     expect(evidencePackHostProblems(withEntry(entries, 'scan/a11ygate-scan.junit.xml', (s) => s.replace(/ *<property name="startUrl"[^>]*\/>\n/, '')))).toContain(`${PACK}scan/a11ygate-scan.junit.xml: expected 1 startUrl property field, found 0`);
-  });
+  }, 30_000);
 
   it('R82: FAILS on startUrl null / array / number and on target "2130706433:9" (JSON)', async () => {
     const sidecar = JSON.parse(await readFile(path.join(dir, 'screenshot-checks.json'), 'utf8'));
@@ -528,4 +529,216 @@ describe('sample pack host check (A11Y-R79 c)', () => {
     // PNG screenshots are out of scope (rule c): the checker refuses them instead of pretending to check them.
     expect(fileHostProblems('screenshot-trend.png', Buffer.from('x'))[0]).toMatch(/out of scope/);
   }, 30_000);
+});
+
+// A11Y-R82 rerun (Codex judge 1 of 2026-11-29): each finding's CLASS, each with negative tests that fail when the guard
+// is removed (mutation table in the PR body).
+describe('sample pack host check, A11Y-R82 rerun', () => {
+  const PACK = 'evidence-pack-sample.zip!/';
+  const failsIn = (problems: string[], name: string, needle: string) => problems.some((p) => p.startsWith(`${PACK}${name}`) && p.includes(needle));
+  const HELP = 'https://dequeuniversity.com/rules/axe/4.14/label?application=playwright';
+  const json = (entries: Entry[], name: string, edit: (j: any) => void) => // eslint-disable-line @typescript-eslint/no-explicit-any -- untyped sample JSON
+    withEntry(entries, name, (s) => { const j = JSON.parse(s); edit(j); return JSON.stringify(j); });
+
+  // Values a browser resolves to a host (WHATWG URL parser) although no "scheme://host" or "//host" is spelled out.
+  const RESOLVING = ['///evil.zip/', '////evil.zip/', '\\\\evil.zip/', '/\\evil.zip/', '\\/evil.zip/', 'HtTp:evil.zip', 'https:evil.zip', 'HTTPS:/evil.zip', 'ht\ttp://evil.zip/', 'h\nttps://evil.zip/', ' ///evil.zip/', 'file://evil.zip/x'];
+
+  it('finding 1: values that a URL parser resolves to another host are URLs (resolvedForeignHost)', () => {
+    for (const v of RESOLVING) expect(resolvedForeignHost(v), JSON.stringify(v)).toBe('evil.zip');
+    // Positive controls: relative paths, fragments, selectors, the SARIF artifact path, labels with a colon.
+    for (const v of ['/about.html', '#by-page', 'li:nth-child(2)', 'a11ygate-pages/127.0.0.1-4173/about.html', 'Note: x', 'mailto:', 'products.html']) {
+      expect(resolvedForeignHost(v), v).toBeUndefined();
+    }
+    // The speed pre-filter never hides a host: random values over the URL-relevant alphabet that the parser resolves to a
+    // host of their own always pass canCarryAuthority (deterministic LCG, 20000 samples).
+    const alphabet = ['/', '\\', ':', 'h', 't', 'p', 's', 'f', 'i', 'l', 'e', '.', 'x', '\t', '\n', ' ', '\u0000', '@', '?', '#', '1', 'H', 'T', 'P'];
+    let seed = 82;
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
+    for (let i = 0; i < 20000; i++) {
+      const v = Array.from({ length: 1 + rnd(9) }, () => alphabet[rnd(alphabet.length)]).join('') + 'evil.zip/';
+      if (resolvedForeignHost(v) !== undefined) expect(canCarryAuthority(v), JSON.stringify(v)).toBe(true);
+    }
+    for (const v of RESOLVING) expect(canCarryAuthority(v), JSON.stringify(v)).toBe(true);
+    // A value naming its OWN host resolves to it even when that host is the demo app (sentinel base, not the demo host).
+    for (const v of [`http://${SAMPLE_HOST}/x`, `///${SAMPLE_HOST}/`, `\\\\${SAMPLE_HOST}/`, `/\\${SAMPLE_HOST}/`, `HtTp:${SAMPLE_HOST}/`]) {
+      expect(resolvedForeignHost(v), v).toBe(SAMPLE_HOST);
+    }
+  });
+
+  it('finding 1: ///evil.zip/ and every resolving variant FAIL in HTML attributes, text, Markdown, JSON, JUnit and PDF text', async () => {
+    const html = await readFile(path.join(dir, 'report.html'), 'utf8');
+    const entries = await packEntries();
+    const enc = (v: string) => v.replace(/\t/g, '&#9;').replace(/\n/g, '&#10;').replace(/"/g, '&quot;');
+    for (const v of RESOLVING) {
+      for (const markup of [`<a href="${enc(v)}">x</a>`, `<img alt="" src="${enc(v)}">`, `<img alt="" srcset="a.png 1x, ${enc(v)} 2x">`, `<form action="${enc(v)}"></form>`]) {
+        expect(fileHostProblems('report.html', html.replace('<footer>', `<footer>${markup}`)), markup).not.toEqual([]);
+      }
+      // Entity-encoded slashes after parse5 decoding.
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><a href="${enc(v).replace(/\//g, '&#47;')}">x</a>`)), v).not.toEqual([]);
+      expect(failsIn(evidencePackHostProblems(json(entries, 'manifest.json', (j) => { j.note = v; })), 'manifest.json', '$.note'), v).toBe(true);
+      expect(failsIn(evidencePackHostProblems(withEntry(entries, 'scan/a11ygate-scan.junit.xml', (s) => s.replace('<testsuite ', `<testsuite x-link="${enc(v)}" `))), 'scan/a11ygate-scan.junit.xml', 'x-link'), v).toBe(true);
+    }
+    for (const v of ['///evil.zip/', '\\\\evil.zip/', '/\\evil.zip/', 'HtTp:evil.zip']) {
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><p>See ${v} now</p>`)), v).not.toEqual([]);
+      expect(failsIn(evidencePackHostProblems(withEntry(entries, 'report.md', (s) => s.replace('## Automated result\n', `## Automated result\n\nSee [x](${v}) and ${v}\n`))), 'report.md', 'evil.zip'), v).toBe(true);
+      expect(textHostProblems(`Page text ${v}`), v).not.toEqual([]);
+    }
+    // One step further: the demo host itself, spelled with its OWN authority outside a scanned field, is a URL too.
+    for (const v of [`///${SAMPLE_HOST}/`, `\\\\${SAMPLE_HOST}/`, `/\\${SAMPLE_HOST}/`, `HtTp:${SAMPLE_HOST}/`, `ht&#9;tp://${SAMPLE_HOST}/`]) {
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><a href="${v}">x</a>`)), v).not.toEqual([]);
+    }
+    // In the reference link itself (inside the real References list) a resolving value is not a rule-help URL.
+    expect(fileHostProblems('report.html', html.replace(/href="https:\/\/dequeuniversity\.com\/rules\/axe\/[^"]+"/, 'href="///evil.zip/"')).some((p) => p.includes('evil.zip'))).toBe(true);
+  }, 60_000);
+
+  it('finding 2: 127.1, 0177.0.0.1, 2130706433 and other numeric IP forms FAIL in text, attributes, comments, JSON, Markdown, JUnit and PDF text', async () => {
+    const html = await readFile(path.join(dir, 'report.html'), 'utf8');
+    const entries = await packEntries();
+    const IPS = ['127.1', '0177.0.0.1', '2130706433', '127.0.1', '127.0.0.2', '017700000001', '0x7f000001', '0x7f.1', '::ffff:7f00:1', '::ffff:127.0.0.1', '3232235777', '10.0.0.1/admin'];
+    for (const ip of IPS) {
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><p>${ip}</p>`)), `text ${ip}`).not.toEqual([]);
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><p data-host="${ip}">x</p>`)), `attr ${ip}`).not.toEqual([]);
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><!--${ip}-->`)), `comment ${ip}`).not.toEqual([]);
+      expect(failsIn(evidencePackHostProblems(json(entries, 'manifest.json', (j) => { j.note = ip; })), 'manifest.json', '$.note'), `json ${ip}`).toBe(true);
+      expect(failsIn(evidencePackHostProblems(withEntry(entries, 'report.md', (s) => s.replace('## Automated result\n', `## Automated result\n\n${ip}\n`))), 'report.md', ip.replace(/\/admin$/, '')), `md ${ip}`).toBe(true);
+      expect(failsIn(evidencePackHostProblems(withEntry(entries, 'scan/a11ygate-scan.junit.xml', (s) => s.replace('name="tool" value="A11yGate"', `name="tool" value="${ip}"`))), 'scan/a11ygate-scan.junit.xml', ip.replace(/\/admin$/, '')), `junit ${ip}`).toBe(true);
+      expect(textHostProblems(ip), `pdf text ${ip}`).not.toEqual([]);
+    }
+    // Loopback (127.0.0.0/8) spellings fail inside running text too; host-like integers with a port / after @ / before /.
+    for (const t of ['see 127.1 here', 'host 2130706433 here', 'call 0177.0.0.1 now', 'user@3232235777', 'at //3232235777', '3232235777/x', '3232235777:8080', 'admin@10.0.0.1']) {
+      expect(numericIpProblems(t), t).not.toEqual([]);
+      expect(fileHostProblems('report.html', html.replace('<footer>', `<footer><p>${t}</p>`)), t).not.toEqual([]);
+    }
+    // The documented rule keeps counts, clauses, times, ratios and timestamps passing.
+    for (const t of ['EN 301 549 9.1.4.3 and 9.4.1.2', 'WCAG 1.4.11', 'contrast 4.5:1 and 3:1', '09:00 / 12:54', 'SOURCE_DATE_EPOCH=1795651200', '11681 ms', 'z-index:2147483647', '2026-11-26T09:00:00.000Z', '127.0.0.1', 'axe 4.14.0', 'version 0.2.0', 'count 3232235777 items']) {
+      expect(numericIpProblems(t), t).toEqual([]);
+    }
+    // 2147483647 is exempt only as the CSS z-index sentinel.
+    expect(numericIpProblems('2147483647')).toEqual(['2147483647']);
+  }, 60_000);
+
+  it('finding 3: required fields must be present at their EXACT locations (JSON per element, JUnit per testcase, HTML header)', async () => {
+    const entries = await packEntries();
+    const scan = 'scan/a11ygate-scan.json';
+    const cases: [string, Entry[], string][] = [
+      [scan, json(entries, scan, (j) => { delete j.pages[1].url; }), '$.pages[1].url: missing scanned field'],
+      [scan, json(entries, scan, (j) => { for (const p of j.pages) delete p.url; }), '$.pages[0].url: missing scanned field'],
+      [scan, json(entries, scan, (j) => { delete j.pages[2].finalUrl; }), '$.pages[2].finalUrl: missing scanned field'],
+      [scan, json(entries, scan, (j) => { delete j.findings[0].pageUrl; }), '$.findings[0].pageUrl: missing scanned field'],
+      [scan, json(entries, scan, (j) => { delete j.results[0].url; }), '$.results[0].url: missing scanned field'],
+      [scan, json(entries, scan, (j) => { j.pages.splice(1, 1); }), '$.pages: expected $.counts.pagesScanned (4) entries, found 3'],
+      [scan, json(entries, scan, (j) => { j.pages = []; }), 'expected a non-empty array for $.pages[].url'],
+      [scan, json(entries, scan, (j) => { delete j.pages; }), '$.pages: missing scanned field'],
+      [scan, json(entries, scan, (j) => { j.findings.pop(); }), '$.findings: expected $.counts.findings (5) entries, found 4'],
+      ['manifest.json', json(entries, 'manifest.json', (j) => { delete j.scope.pages[0].url; }), '$.scope.pages[0].url: missing scanned field'],
+      ['manifest.json', json(entries, 'manifest.json', (j) => { j.scope.pages.pop(); }), '$.scope.pages: expected $.scope.pagesScanned (4) entries, found 3'],
+      ['engines/axe.json', json(entries, 'engines/axe.json', (j) => { delete j[0].native.url; }), '$[0].native.url: missing scanned field'],
+      ['engines/axe.json', json(entries, 'engines/axe.json', (j) => { delete j[2].findings[1].url; }), '$[2].findings[1].url: missing scanned field'],
+      ['scan/a11ygate-scan.sarif', json(entries, 'scan/a11ygate-scan.sarif', (j) => { delete j.runs[0].results[0].properties.pageUrl; }), '$.runs[0].results[0].properties.pageUrl: missing scanned field'],
+    ];
+    const junit = 'scan/a11ygate-scan.junit.xml';
+    cases.push(
+      [junit, withEntry(entries, junit, (s) => s.replace('<testcase classname="http://127.0.0.1:4173/about.html" ', '<testcase ')), 'has no classname field'],
+      [junit, withEntry(entries, junit, (s) => s.replace(/ *<testcase classname="http:\/\/127\.0\.0\.1:4173\/about\.html"[^>]*\/>\n/, '')), 'testsuite tests="5" does not match 4 testcases'],
+      [junit, withEntry(entries, junit, (s) => s.replace(/( *<testcase classname="http:\/\/127\.0\.0\.1:4173\/about\.html"[^>]*\/>\n)([\s\S]*?)<\/testsuite>/, '$2<properties>$1</properties></testsuite>')), 'testcase is not at its location'],
+      [junit, withEntry(entries, junit, (s) => s.replace(/^- http:\/\/127\.0\.0\.1:4173\/checkout\.html — /m, '* ')), 'failure has no "- URL — …" page line field'],
+    );
+    // HTML: Start URL moved from the header to the footer (pack scan HTML); evidence Start URL moved below the table.
+    const v2 = 'scan/a11ygate-scan.html';
+    const startP = `<p>Start URL: <code>http://${SAMPLE_HOST}/</code></p>\n`;
+    cases.push(
+      [v2, withEntry(entries, v2, (s) => s.replace(startP, '').replace('<footer>', `<footer>${startP}`)), 'Start URL field is not at its location'],
+      [v2, withEntry(entries, v2, (s) => s.replace('<footer>', `<footer>${startP}`)), 'expected 1 Start URL field, found 2'],
+      ['report.html', withEntry(entries, 'report.html', (s) => s.replace(`<li>Start URL: <code>http://${SAMPLE_HOST}/</code></li>\n`, '').replace('<h2>Automated result</h2>', `<ul><li>Start URL: <code>http://${SAMPLE_HOST}/</code></li></ul><h2>Automated result</h2>`)), 'Start URL field is not at its location'],
+      ['report.html', withEntry(entries, 'report.html', (s) => s.replace(`<li>Origin: <code>http://${SAMPLE_HOST}</code></li>\n`, '').replace('</main>', `<ul><li>Origin: <code>http://${SAMPLE_HOST}</code></li></ul></main>`)), 'Origin field is not at its location'],
+      ['report.md', withEntry(entries, 'report.md', (s) => s.replace(/^(- Origin: .*\n)/m, '$1$1')), 'expected 1 Origin field, found 2'],
+    );
+    for (const [name, planted, needle] of cases) {
+      const problems = evidencePackHostProblems(planted);
+      expect(failsIn(problems, name, needle), `${name} ${needle}: ${problems.join(' | ')}`).toBe(true);
+    }
+    const html = await readFile(path.join(dir, 'report.html'), 'utf8');
+    const startInHeader = `<p>Start URL: <code>http://${SAMPLE_HOST}/</code></p>\n`;
+    expect(fileHostProblems('report.html', html.replace(startInHeader, '').replace('<footer>', `<footer>${startInHeader}`))).toContain('report.html: Start URL field is not at its location (body > header > p)');
+    // by-page section moved out of <main>.
+    const byPage = html.match(/<section id="by-page"[\s\S]*?\n<\/section>\n(?=<section id="how-to-fix")/)![0];
+    expect(fileHostProblems('report.html', html.replace(byPage, '').replace('</header>', `${byPage}</header>`))).toContain('report.html: by-page section is not at its location (main > section#by-page)');
+  }, 60_000);
+
+  it('finding 4: JSON paths are key arrays: a literal dotted key never inherits a nested reference / scanned exception', async () => {
+    const entries = await packEntries();
+    const plants: [string, (j: any) => void, string][] = [ // eslint-disable-line @typescript-eslint/no-explicit-any -- untyped sample JSON
+      ['engines/axe.json', (j) => { j[0]['native.violations[].helpUrl'] = HELP; }, 'dequeuniversity.com'],
+      ['engines/axe.json', (j) => { j[0]['native.testEnvironment.userAgent'] = 'Mozilla/5.0 (compatible; A11yGate/0.2.0; +https://a11ygate.vercel.app)'; }, 'a11ygate.vercel.app'],
+      ['engines/axe.json', (j) => { j[0]['native.url'] = `http://${SAMPLE_HOST}/`; }, '127.0.0.1:4173'],
+      ['engines/axe.json', (j) => { j[0]['native.url'] = j[0].native.url; delete j[0].native.url; }, '$[0].native.url: missing scanned field'],
+      ['scan/a11ygate-scan.json', (j) => { j['findings[].helpUrl'] = HELP; }, 'dequeuniversity.com'],
+      ['scan/a11ygate-scan.json', (j) => { j['options.userAgent'] = 'Mozilla/5.0 (compatible; A11yGate/0.2.0; +https://a11ygate.vercel.app)'; }, 'a11ygate.vercel.app'],
+      ['scan/a11ygate-scan.sarif', (j) => { j.runs[0]['tool.driver.informationUri'] = 'https://a11ygate.vercel.app'; }, 'a11ygate.vercel.app'],
+      ['manifest.json', (j) => { j['scope.startUrl'] = `http://${SAMPLE_HOST}/`; }, '127.0.0.1:4173'],
+    ];
+    for (const [name, plant, needle] of plants) {
+      const problems = evidencePackHostProblems(json(entries, name, plant));
+      expect(failsIn(problems, name, needle), `${name} ${needle}: ${problems.join(' | ')}`).toBe(true);
+    }
+    // A literal "[]" key is a key, not an array marker.
+    expect(jsonHostProblems({ startUrl: LOCAL, origin: LOCAL.slice(0, -1), '[]': { helpUrl: HELP } }, 'scan').some((p) => p.includes('dequeuniversity.com'))).toBe(true);
+  }, 60_000);
+
+  it('finding 5: Markdown code fences / indented code / HTML blocks do not open sections; URLs inside them follow the normal rules', async () => {
+    const entries = await packEntries();
+    const md = text(entries.find((e) => e.path === 'scan/a11ygate-scan.md')!);
+    const finding = md.match(/^- \[[a-z]+\] \*\*[a-z-]+\*\* .*\[rule guidance\]\(.*\)$/m)![0];
+    const blocks = [
+      `\`\`\`\n## Findings by page\n\n${finding}\n\`\`\``,
+      `~~~~md\n## Findings by page\n\n${finding}\n~~~~`,
+      `<div>\n## Findings by page\n${finding}\n</div>`,
+      `<!--\n## Findings by page\n\n${finding}\n-->`,
+      `<details>\n## Findings by page\n${finding}`,
+      `    ## Findings by page\n    ${finding}`,
+    ];
+    for (const b of blocks) {
+      // In report.md (no findings section) and appended to the scan Markdown under "## Scope and boundaries".
+      expect(failsIn(evidencePackHostProblems(withEntry(entries, 'report.md', (s) => s.replace('## Automated result\n', `## Automated result\n\n${b}\n\n`))), 'report.md', 'dequeuniversity.com'), b).toBe(true);
+      expect(fileHostProblems('scan/a11ygate-scan.md', `${md}\n${b}\n`).some((p) => p.includes('dequeuniversity.com')), b).toBe(true);
+    }
+    // A finding line inside a fence directly under the REAL findings heading is code, not a reference.
+    const fenced = md.replace('## Findings by WCAG criterion\n\n', `## Findings by WCAG criterion\n\n\`\`\`\n${finding}\n\`\`\`\n\n`);
+    expect(fenced).not.toBe(md);
+    expect(fileHostProblems('scan/a11ygate-scan.md', fenced).some((p) => p.includes('code/HTML block line') && p.includes('dequeuniversity.com'))).toBe(true);
+    // URLs inside a code block follow the normal rules.
+    expect(fileHostProblems('scan/a11ygate-scan.md', `${md}\n\`\`\`\nhttps://evil.example/\n\`\`\`\n`).some((p) => p.includes('evil.example'))).toBe(true);
+    // The real fence-free sample still passes.
+    expect(fileHostProblems('scan/a11ygate-scan.md', md)).toEqual([]);
+  }, 60_000);
+
+  it('finding 5: JUnit processing instructions, DOCTYPE ids, comments, CDATA and every attribute are walked; HTML DOCTYPE ids too', async () => {
+    const entries = await packEntries();
+    const junit = text(entries.find((e) => e.path === 'scan/a11ygate-scan.junit.xml')!);
+    const decl = '<?xml version="1.0" encoding="UTF-8"?>\n';
+    expect(junit.startsWith(decl)).toBe(true);
+    const plants = [
+      junit.replace(decl, `${decl}<?xml-stylesheet type="text/xsl" href="https://evil.example/junit.xsl"?>\n`),
+      junit.replace(decl, `${decl}<?xml-stylesheet type="text/xsl" href="///evil.zip/junit.xsl"?>\n`),
+      junit.replace(decl, `${decl}<?xml-stylesheet type="text/xsl" href="${HELP}"?>\n`), // a reference host outside a reference
+      junit.replace(decl, `${decl}<!DOCTYPE testsuite SYSTEM "https://evil.example/junit.dtd">\n`),
+      junit.replace(decl, `${decl}<!DOCTYPE testsuite PUBLIC "-//X//DTD//EN" "//evil.example/junit.dtd">\n`),
+      junit.replace('</properties>', '</properties><?a11ygate see https://evil.example/?>'),
+      junit.replace('</testsuite>', '<!-- https://evil.example/ --></testsuite>'),
+      junit.replace('</failure>', `<!--\n  guidance: ${HELP}--></failure>`),
+      junit.replace('</failure>', `<![CDATA[\n  guidance: ${HELP}]]></failure>`),
+      junit.replace('<testsuite ', '<testsuite xmlns:x="https://evil.example/ns" '),
+      junit.replace(decl, `${decl}<!DOCTYPE testsuite [<!ENTITY x SYSTEM "https://evil.example/e.xml">]>\n`),
+    ];
+    for (const planted of plants) {
+      expect(planted).not.toBe(junit);
+      const problems = fileHostProblems('scan/a11ygate-scan.junit.xml', planted);
+      expect(problems.some((p) => /evil\.(example|zip)|dequeuniversity\.com|not well-formed/.test(p)), `${planted.slice(0, 160)}: ${problems.join(' | ')}`).toBe(true);
+    }
+    expect(fileHostProblems('scan/a11ygate-scan.junit.xml', junit)).toEqual([]);
+    const html = await readFile(path.join(dir, 'report.html'), 'utf8');
+    const planted = html.replace(/^<!doctype html>/i, '<!DOCTYPE html SYSTEM "https://evil.example/x.dtd">');
+    expect(planted).not.toBe(html);
+    expect(fileHostProblems('report.html', planted).some((p) => p.includes('doctype') && p.includes('evil.example'))).toBe(true);
+  }, 60_000);
 });

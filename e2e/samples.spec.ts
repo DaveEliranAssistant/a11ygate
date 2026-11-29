@@ -103,6 +103,10 @@ test.describe('sample pack checkers (A11Y-R79)', () => {
     expect(fileHostProblems('x.json', '{"startUrl": null}')).toHaveLength(1);
     expect(fileHostProblems('x.json', '{"url": "http://127.1:4173/"}')).toHaveLength(1);
     expect(isScannedOk('http://127.1:4173/')).toBe(false);
+    // A11Y-R82 rerun: URL-parser resolution (///host, \\host) and bare numeric loopback forms in text.
+    for (const v of ['///evil.zip/', '\\\\evil.zip/', '/\\evil.zip/']) expect(htmlFragmentProblems(`<a href="${v}">x</a>`), v).not.toEqual([]);
+    for (const v of ['127.1', '0177.0.0.1', '2130706433']) expect(htmlFragmentProblems(`<p>${v}</p>`), v).not.toEqual([]);
+    expect(markdownFragmentProblems('```\n## Findings by severity\n\n- [new] **label** (critical) on `http://127.0.0.1:4173/` — `#email` — x — [rule guidance](https://dequeuniversity.com/rules/axe/4.14/label?application=playwright)\n```\n')).not.toEqual([]);
     const entries = [
       { path: 'scan/a11ygate-scan.json', data: Buffer.from(JSON.stringify({ pages: [{ url: 'http://127.0.0.1:4173/' }, { url: 'https://dequeuniversity.com/' }], findings: [] })) },
       { path: 'scan/a11ygate-scan.sarif', data: Buffer.from(JSON.stringify({ runs: [{ results: [{ locations: [{ physicalLocation: { artifactLocation: { uri: 'https://example.com/a' } } }] }] }] })) },

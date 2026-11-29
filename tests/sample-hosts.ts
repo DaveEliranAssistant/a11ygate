@@ -49,6 +49,24 @@
 //    Protocol-relative `//host` is a URL. A bare "127.0.0.1" / "127.0.0.1:4173" mention (README, SARIF artifact path)
 //    is not a URL to another host and passes.
 //
+// A11Y-R82 rerun (judge 1 of 2026-11-29), closing each finding's class:
+//  - URL-like = the regex tokens above OR any value / token that the WHATWG URL parser (`new URL(v, base)`, as a
+//    browser does) resolves to a host of its OWN against an http:, https: or file: base with a sentinel host
+//    (`///host`, `\\host`, `/\host`, `HtTp:host`, tab/newline inside the scheme, entity-encoded forms after decoding).
+//    The sentinel means the demo host spelled with its own authority (`///127.0.0.1:4173/`) outside a scanned field
+//    is a URL too; only relative values (`about.html`, `#x`) keep the base host.
+//  - Numeric IP literals: see numericIpProblems() for the documented rule (127.0.0.0/8 in any spelling anywhere;
+//    32-bit decimal integers only in host-like context, so counts and timestamps in running text pass).
+//  - Required fields are required at their EXACT location: Start URL / Origin in body > header > p (report v2) or in
+//    the ul right after <h2>Scope scanned</h2> (evidence report), exactly once; Pages table and by-page section
+//    in <main>; JSON fields for EVERY array element ("[]" non-empty, "[]*" may be empty) plus count checks against
+//    pagesScanned / counts.findings; every JUnit testcase in the testsuite with a classname, tests=N matching, and
+//    every failure with a "- URL — …" line.
+//  - JSON paths are arrays of keys, never joined strings: a literal key "native.violations[].helpUrl" is one key.
+//  - Markdown fenced / indented code blocks and HTML blocks open no section and hold no field or reference.
+//  - JUnit processing instructions, DOCTYPE ids / internal subset, comments, CDATA and all attributes are walked;
+//    only a TEXT node of a <failure> holds failure fields / the guidance reference. HTML DOCTYPE ids are walked too.
+//
 // Rule (c): PNG screenshots (docs/samples/*.png) are OUT OF SCOPE for the host check: their pixels are not OCR'd. They
 // are checked only for the SAMPLE marking (screenshot-checks.json: banner, disclaimer and watermark were visible on the
 // captured page, plus the PNG's SHA-256), in e2e/samples.spec.ts. See also docs/samples/README.md.
@@ -160,13 +178,143 @@ function otherProblems(value: string, where: string, opts: { reference?: readonl
   const problems: string[] = [];
   if (LOOPBACK_ALIASES.test(text)) problems.push(`${where}: mentions localhost / ::1 / 0.0.0.0`);
   for (const m of text.matchAll(IP_LITERAL)) problems.push(`${where}: IP literal ${m[0]} (only http://${SAMPLE_HOST} may be scanned)`);
+  const flagged: [number, number][] = [];
   for (const t of urlTokens(text)) {
     if (t.bare && bareOk(t.host)) continue;
     if (!t.bare && opts.allowScanned && isScannedOk(t.raw)) continue;
     if (!t.bare && opts.reference && isReferenceUrl(t.raw, opts.reference)) continue;
     problems.push(`${where}: ${t.raw}`);
+    flagged.push([t.index, t.index + t.raw.length]);
+  }
+  for (const ip of numericIpProblems(text)) problems.push(`${where}: IP literal ${ip} (only http://${SAMPLE_HOST} may be scanned)`);
+  // URL-parser resolution (A11Y-R82): the whole value (the parser strips tab/newline inside it) and every token.
+  const allowed = (v: string) => (opts.allowScanned && isScannedOk(v)) || (opts.reference !== undefined && isReferenceUrl(v, opts.reference));
+  // Both the decoded text and the RAW value: decoding JS escapes turns `\/evil.zip/` into a relative path, but a
+  // browser resolves the raw attribute `\/evil.zip/` to //evil.zip/. Raw-value offsets do not map to `flagged`.
+  const candidates: [string, number][] = [];
+  for (const [src, offsets] of [[text, true], [value, value === text]] as const) {
+    const trimmed = src.trim();
+    candidates.push([trimmed, offsets ? src.indexOf(trimmed) : -1e9]);
+    for (const m of src.matchAll(RESOLVE_TOKEN)) if (m[0] !== trimmed) candidates.push([m[0], offsets ? m.index! : -1e9]);
+  }
+  const seen = new Set<string>();
+  for (const [v, at] of candidates) {
+    if (seen.has(v)) continue;
+    seen.add(v);
+    // Speed only: the parser is run just for values that CAN carry an authority (see canCarryAuthority).
+    const host = v && canCarryAuthority(v) ? resolvedForeignHost(v) : undefined;
+    if (!host || allowed(v)) continue;
+    if (flagged.some(([a, b]) => a < at + v.length && b > at)) continue; // already reported as a URL token
+    problems.push(`${where}: ${JSON.stringify(v.slice(0, 160))} resolves to host ${host} (only http://${SAMPLE_HOST} may be scanned)`);
+    flagged.push([at, at + v.length]);
   }
   return problems;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A11Y-R82 rerun: URL-parser resolution and numeric IP forms (close the CLASS, not the single example).
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Bases a sample file can be opened from. A value that the WHATWG URL parser (`new URL(value, base)`, the parser
+ * browsers use) resolves to ANY host other than 127.0.0.1:4173 against ANY of these bases is a URL to another host:
+ * `///evil.zip/`, `\\host`, `/\host`, `HtTp:host` (a host from an https: or file: page), schemes with a tab or
+ * newline inside (stripped by the parser), entity-encoded variants after parse5 / decodeForHostCheck decoding.
+ */
+// The bases use a SENTINEL host (base.invalid), not the demo host: a value that names its OWN host (any host,
+// including 127.0.0.1:4173 spelled `///127.0.0.1:4173/` or `\\127.0.0.1:4173`) resolves away from the sentinel, so
+// it is a URL; a relative value (`about.html`, `#x`, `a11ygate-pages/127.0.0.1-4173/x`) keeps the sentinel host.
+const RESOLVE_BASES = ['http://base.invalid/samples/', 'https://base.invalid/samples/', 'file:///samples/report.html'];
+const baseHost = (base: string) => new URL(base).host;
+/**
+ * WHATWG URL parsing (https://url.spec.whatwg.org/#concept-basic-url-parser): after stripping leading/trailing C0
+ * controls and spaces and removing every ASCII tab/newline, a value can name a host only if it starts with a scheme
+ * (`foo:`, incl. `http:host`) or with two slashes/backslashes in any mix (`//`, `\\\\`, `/\\`, `\\/`, `///`). Any other
+ * value is a path / query / fragment relative to the base and keeps the base host. Exact, not a heuristic.
+ */
+export const canCarryAuthority = (value: string): boolean =>
+  /^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(value.replace(/^[\u0000-\u0020]+/, '').replace(/[\t\n\r]/g, ''));
+/** The host a value resolves to on its own (independent of the page it is opened from), or undefined. */
+export function resolvedForeignHost(value: string): string | undefined {
+  for (const base of RESOLVE_BASES) {
+    let u: URL;
+    try {
+      u = new URL(value, base);
+    } catch {
+      continue;
+    }
+    if (u.host && u.host !== baseHost(base)) return u.host;
+  }
+  return undefined;
+}
+/** Candidate tokens for URL resolution: runs between whitespace and delimiters that cannot end a link target. */
+const RESOLVE_TOKEN = /[^\s"'<>()[\]{}`,;|]+/g;
+
+/**
+ * WHATWG IPv4 parse of a numeric host (`127.1`, `0177.0.0.1`, `0x7f.1`, `2130706433`, `017700000001`): parts are
+ * decimal, 0x-hex or 0-prefixed octal; the last part fills the remaining bytes. Undefined if it is not an IPv4 form.
+ */
+export function parseIpv4(token: string): { value: number; parts: number; radix: boolean } | undefined {
+  const parts = token.split('.');
+  if (parts.length > 4 || parts.some((x) => x === '')) return undefined;
+  let radix = false;
+  const nums: number[] = [];
+  for (const part of parts) {
+    let n: number;
+    if (/^0x[0-9a-f]*$/i.test(part)) {
+      radix = true;
+      n = part.length === 2 ? 0 : parseInt(part.slice(2), 16);
+    } else if (/^0[0-7]+$/.test(part)) {
+      radix = true;
+      n = parseInt(part.slice(1), 8);
+    } else if (/^(?:0|[1-9]\d*)$/.test(part)) n = Number(part);
+    else return undefined;
+    nums.push(n);
+  }
+  const last = nums.pop()!;
+  if (nums.some((n) => n > 255) || last >= 256 ** (4 - nums.length)) return undefined;
+  return { value: nums.reduce((acc, n, i) => acc + n * 256 ** (3 - i), 0) + last, parts: parts.length, radix };
+}
+const NUMERIC_CANDIDATE = /(?<![\w.%-])(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+)){0,3}(?![\w%-]|\.\w)/gi;
+const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f.]*(?:%[\w.~-]+)?(?![\w:])/gi;
+/**
+ * Numeric IP literals in a value that is not a scanned field. The rule (A11Y-R82):
+ *  - any numeric spelling that parses (WHATWG IPv4) into 127.0.0.0/8 fails ANYWHERE, except the literal "127.0.0.1":
+ *    127.1, 127.0.1, 0177.0.0.1, 2130706433, 017700000001, 0x7f000001, 127.0.0.2;
+ *  - any hex (0x..) IPv4 form fails anywhere; any multi-part form with an octal (0-prefixed) part fails anywhere;
+ *  - a bare 32-bit decimal integer >= 2^24 fails in HOST-LIKE context: the whole value, followed by ":digit" or "/",
+ *    or preceded by "@", "/" or "\". Counts, durations and timestamps inside running text (e.g. 1795651200 after
+ *    "SOURCE_DATE_EPOCH=") are not hosts and pass;
+ *  - a 4-part dotted decimal fails before ":digit" / "/word" or after "@" / "/" / "\" (EN 301 549 clauses such as
+ *    9.1.4.3 and WCAG numbers such as 1.4.11 in running text pass);
+ *  - the only exemption is the CSS sentinel "z-index:2147483647" (INT32_MAX, used by the SAMPLE watermark style);
+ *  - unbracketed IPv6 (a "::" form with a hex digit, or 7 colons, e.g. ::ffff:7f00:1) fails anywhere.
+ */
+export function numericIpProblems(value: string): string[] {
+  const out: string[] = [];
+  const whole = value.trim();
+  for (const m of value.matchAll(NUMERIC_CANDIDATE)) {
+    const tok = m[0];
+    if (tok === '127.0.0.1') continue;
+    const ip = parseIpv4(tok);
+    if (!ip) continue;
+    const before = value.slice(0, m.index!);
+    const after = value.slice(m.index! + tok.length);
+    const hostBefore = /[@/\\]$/.test(before);
+    // The one exemption: the CSS sentinel `z-index:2147483647` (INT32_MAX) of the SAMPLE watermark.
+    if (tok === '2147483647' && /z-index:\s*$/.test(before)) continue;
+    const loopback = ip.value >= 0x7f000000 && ip.value <= 0x7fffffff;
+    if (
+      loopback || /0x/i.test(tok) || (ip.radix && ip.parts > 1) ||
+      (ip.parts === 1 && ip.value >= 2 ** 24 && (whole === tok || /^(?::\d|\/)/.test(after) || hostBefore)) ||
+      (ip.parts === 4 && (/^(?::\d|\/\w)/.test(after) || hostBefore))
+    ) out.push(tok);
+  }
+  for (const m of value.matchAll(IPV6_CANDIDATE)) {
+    const tok = m[0];
+    if ((tok.includes('::') || (tok.match(/:/g) ?? []).length >= 7) && /[0-9a-f]/i.test(tok)) out.push(tok);
+  }
+  return out;
 }
 
 const scannedProblem = (label: string, value: unknown): string[] =>
@@ -207,6 +355,23 @@ const isTag = (n: HNode | undefined | null, tag: string) => n?.tagName === tag;
 const codeText = (n: HNode | undefined): string | undefined =>
   isTag(n, 'code') && !n!.attrs?.length && kids(n!).length === 1 && kids(n!)[0]!.nodeName === '#text' ? kids(n!)[0]!.value : undefined;
 const nonBlank = (n: HNode) => !(n.nodeName === '#text' && !n.value!.trim());
+
+/** Previous element sibling. */
+const prevElem = (n: HNode): HNode | undefined => {
+  const sib = n.parentNode ? elems(n.parentNode) : [];
+  return sib[sib.indexOf(n) - 1];
+};
+/** Exact location of a "Start URL:" / "Origin:" field: report v2 `body > header > p`; evidence report
+ * `main > ul > li` where the ul directly follows `<h2>Scope scanned</h2>`. */
+function fieldLocationOk(n: HNode, kind: HtmlKind): boolean {
+  const parent = n.parentNode;
+  if (kind === 'report-v2') return isTag(n, 'p') && isTag(parent, 'header') && isTag(parent!.parentNode, 'body');
+  if (kind === 'evidence-report') {
+    const h2 = parent ? prevElem(parent) : undefined;
+    return isTag(n, 'li') && isTag(parent, 'ul') && isTag(parent!.parentNode, 'main') && isTag(h2, 'h2') && textOf(h2!) === 'Scope scanned';
+  }
+  return true;
+}
 
 function walkHtml(node: HNode, visit: (n: HNode) => void) {
   visit(node);
@@ -255,15 +420,21 @@ export function htmlHostProblems(html: string, kind: HtmlKind): { problems: stri
       const ok = parts.length === 2 && parts[0]!.nodeName === '#text' && parts[0]!.value!.trim() === `${label}:` && codeText(parts[1]) !== undefined;
       if (ok) field(label, kids(parts[1]!)[0], codeText(parts[1]));
       else problems.push(`${label} is not ${SAMPLE_HOST}: ${JSON.stringify(textOf(n).slice(0, 160))} (field must be "${label}: <code>URL</code>")`);
+      // A11Y-R82: the field must sit at its EXACT location, not anywhere in the document.
+      if (kind !== 'fragment' && !fieldLocationOk(n, kind)) {
+        problems.push(`${label} field is not at its location (${kind === 'report-v2' ? 'body > header > p' : 'main > h2 "Scope scanned" + ul > li'})`);
+      }
     }
     const required = kind === 'evidence-report' || (kind === 'report-v2' && label === 'Start URL');
     if (required && found.length === 0) problems.push(`no ${label} field found`);
+    else if (required && found.length !== 1) problems.push(`expected 1 ${label} field, found ${found.length}`);
   }
 
   // Evidence report: table captioned "Pages", first cell of each body row.
   if (kind === 'evidence-report') {
     const tables = all.filter((n) => isTag(n, 'table') && elems(n).some((c) => isTag(c, 'caption') && textOf(c).trim() === 'Pages'));
     if (tables.length !== 1) problems.push(`expected 1 Pages table, found ${tables.length}`);
+    for (const t of tables) if (!isTag(t.parentNode, 'main')) problems.push('Pages table is not at its location (main > table)');
     let rows = 0;
     for (const t of tables) {
       for (const tbody of elems(t).filter((c) => isTag(c, 'tbody'))) {
@@ -283,6 +454,7 @@ export function htmlHostProblems(html: string, kind: HtmlKind): { problems: stri
   if (kind === 'report-v2') {
     const byPage = all.filter((n) => isTag(n, 'section') && attr(n, 'id') === 'by-page');
     if (byPage.length !== 1) problems.push(`expected 1 by-page section, found ${byPage.length}`);
+    for (const s of byPage) if (!isTag(s.parentNode, 'main')) problems.push('by-page section is not at its location (main > section#by-page)');
     let headings = 0;
     for (const s of byPage) {
       for (const page of elems(s).filter((c) => isTag(c, 'section'))) {
@@ -319,6 +491,11 @@ export function htmlHostProblems(html: string, kind: HtmlKind): { problems: stri
 
   // Generic visit of every other value (rule b).
   for (const n of all) {
+    // A11Y-R82: DOCTYPE public / system identifiers are values too (<!DOCTYPE html SYSTEM "https://host/x.dtd">).
+    if (n.nodeName === '#documentType') {
+      const d = n as HNode & { name?: string; publicId?: string; systemId?: string };
+      for (const v of [d.name, d.publicId, d.systemId]) if (v) problems.push(...otherProblems(v, 'doctype'));
+    }
     if (n.nodeName === '#text' && !consumed.has(n)) problems.push(...otherProblems(n.value ?? '', 'text'));
     if (n.nodeName === '#comment') problems.push(...otherProblems(n.data ?? '', 'comment'));
     for (const a of n.attrs ?? []) {
@@ -351,14 +528,42 @@ export function markdownHostProblems(md: string, kind: MarkdownKind): { problems
     scanned.push(value);
   };
   // Sections: [heading line, body lines]. The preamble (before the first heading) has heading ''.
-  const sections: { heading: string; lines: string[] }[] = [{ heading: '', lines: [] }];
+  // A11Y-R82: fenced code blocks (``` / ~~~), indented code blocks and HTML blocks (CommonMark block starts) do NOT
+  // open sections, and nothing inside them is a field or a reference: their lines get the plain "other value" rule.
+  const sections: { heading: string; lines: string[]; block: boolean[] }[] = [{ heading: '', lines: [], block: [] }];
+  let fence: string | undefined;
+  let htmlEnd: RegExp | 'blank' | undefined;
+  let indented = false;
+  let prevBlank = true;
   for (const line of md.split('\n')) {
-    if (/^#{1,6} /.test(line)) sections.push({ heading: line, lines: [] });
-    else sections.at(-1)!.lines.push(line);
+    let block = true;
+    const open = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (new RegExp(`^ {0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}\\s*$`).test(line)) fence = undefined;
+    } else if (htmlEnd) {
+      if (htmlEnd === 'blank' ? !line.trim() : htmlEnd.test(line)) htmlEnd = undefined;
+    } else if (indented && (/^(?: {4}|\t)/.test(line) || !line.trim())) {
+      // still in the indented code block
+    } else if (open) fence = open[1];
+    else if (/^ {0,3}<(?:script|pre|style|textarea)(?:\s|>|$)/i.test(line)) htmlEnd = /<\/(?:script|pre|style|textarea)>/i.test(line) ? undefined : /<\/(?:script|pre|style|textarea)>/i;
+    else if (/^ {0,3}<!--/.test(line)) htmlEnd = /-->/.test(line.replace(/^ {0,3}<!--/, '')) ? undefined : /-->/;
+    else if (/^ {0,3}<(?:[?!]|\/?[a-z][a-z0-9-]*(?:\s|\/?>|$))/i.test(line)) htmlEnd = 'blank';
+    else if (prevBlank && /^(?: {4}|\t)/.test(line) && line.trim()) indented = true;
+    else {
+      indented = false;
+      block = false;
+    }
+    if (block && !/^(?: {4}|\t)/.test(line) && line.trim()) indented = false;
+    prevBlank = !line.trim();
+    if (!block && /^#{1,6} /.test(line)) sections.push({ heading: line, lines: [], block: [] });
+    else {
+      sections.at(-1)!.lines.push(line);
+      sections.at(-1)!.block.push(block);
+    }
   }
   const counts = { heading: 0, 'Start URL': 0, Origin: 0, 'page row': 0 };
   let h2 = '';
-  for (const { heading, lines } of sections) {
+  for (const { heading, lines, block } of sections) {
     if (/^#{1,2} /.test(heading)) h2 = heading;
     if (heading.startsWith('# ')) {
       const m = heading.match(/^# A11yGate (?:site scan|evidence pack) — (.*)$/);
@@ -369,7 +574,11 @@ export function markdownHostProblems(md: string, kind: MarkdownKind): { problems
     // Reference section: "## Findings by …" and its "###" subsections.
     const findings = h2.startsWith('## Findings by ') && /^#{2,3} /.test(heading);
     const pagesTable = heading === '## Pages' || heading === '## Scope scanned';
-    for (const line of lines) {
+    for (const [li, line] of lines.entries()) {
+      if (block[li]) {
+        problems.push(...otherProblems(line, `code/HTML block line under ${JSON.stringify(heading || '(top)')}`));
+        continue;
+      }
       const label = line.match(/^- (Start URL|Origin): (.*)$/);
       if (label && heading === '## Scope scanned') {
         counts[label[1] as 'Start URL' | 'Origin']++;
@@ -399,7 +608,7 @@ export function markdownHostProblems(md: string, kind: MarkdownKind): { problems
   if (kind !== 'fragment') {
     if (counts.heading !== 1) problems.push(`expected 1 heading field, found ${counts.heading}`);
     if (counts['page row'] === 0) problems.push('no page row field found');
-    if (kind === 'evidence-report') for (const l of ['Start URL', 'Origin'] as const) if (counts[l] === 0) problems.push(`no ${l} field found`);
+    if (kind === 'evidence-report') for (const l of ['Start URL', 'Origin'] as const) if (counts[l] !== 1) problems.push(counts[l] === 0 ? `no ${l} field found` : `expected 1 ${l} field, found ${counts[l]}`);
   }
   return { problems: uniq(problems), scanned };
 }
@@ -427,8 +636,25 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
   }
   let startUrls = 0;
   let testcases = 0;
+  let testcaseElements = 0;
   const visit = (n: XNode) => {
     const parent = n.parentNode;
+    if (n.nodeType === 1 && n.nodeName === 'testcase') {
+      testcaseElements++;
+      // A11Y-R82: EVERY testcase sits directly in the testsuite and carries its page URL as classname.
+      if (parent?.nodeName !== 'testsuite') problems.push('testcase is not at its location (testsuite > testcase)');
+      if (n.getAttribute!('classname') === null) problems.push(`testcase ${JSON.stringify(n.getAttribute!('name'))} has no classname field`);
+    }
+    if (n.nodeType === 1 && n.nodeName === 'failure' && parent?.nodeName === 'testcase') {
+      const body = Array.from(n.childNodes).filter((c) => c.nodeType === 3).map((c) => c.nodeValue ?? '').join('');
+      if (!/^- \S+ — /m.test(body)) problems.push('failure has no "- URL — …" page line field');
+    }
+    // A11Y-R82: processing instructions (<?xml-stylesheet href=…?>), DOCTYPE public/system ids and internal subset
+    // are values too, like comments, CDATA and every attribute.
+    if (n.nodeType === 7 || n.nodeType === 10) {
+      const x = n as XNode & { target?: string; data?: string; publicId?: string; systemId?: string; internalSubset?: string; name?: string };
+      for (const v of [x.target, x.data, x.name, x.publicId, x.systemId, x.internalSubset]) if (v) problems.push(...otherProblems(v, n.nodeType === 7 ? 'processing instruction' : 'doctype'));
+    }
     if (n.nodeType === 1) {
       for (const a of Array.from(n.attributes ?? [])) {
         const where = `<${n.nodeName} ${a.name}>`;
@@ -442,7 +668,8 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
       }
     } else if (n.nodeType === 3 || n.nodeType === 4 || n.nodeType === 8) {
       const text = n.nodeValue ?? '';
-      if (parent?.nodeName === 'failure' && parent.parentNode?.nodeName === 'testcase') {
+      // Only a TEXT node of the failure carries fields/references (not a comment or CDATA section inside it).
+      if (n.nodeType === 3 && parent?.nodeName === 'failure' && parent.parentNode?.nodeName === 'testcase') {
         const lines = text.split('\n');
         lines.forEach((line, i) => {
           const page = line.match(/^- (\S+) — (.*)$/);
@@ -462,6 +689,10 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
   visit(doc);
   if (startUrls !== 1) problems.push(`expected 1 startUrl property field, found ${startUrls}`);
   if (testcases === 0) problems.push('no testcase classname field found');
+  if (testcases !== testcaseElements) problems.push(`expected a classname field on each of ${testcaseElements} testcases, found ${testcases}`);
+  const suite = (doc as unknown as { documentElement?: XNode }).documentElement;
+  const declared = suite?.getAttribute?.('tests');
+  if (suite?.nodeName !== 'testsuite' || declared === null || Number(declared) !== testcaseElements) problems.push(`testsuite tests=${JSON.stringify(declared)} does not match ${testcaseElements} testcases`);
   return { problems: uniq(problems), scanned };
 }
 
@@ -475,13 +706,35 @@ type JsonSpec = {
   scanned: Record<string, 'url' | 'fingerprint' | 'message' | 'artifact' | 'logical'>;
   /** Normalised path → reference hosts. */
   reference: Record<string, readonly string[]>;
-  /** Paths that must exist; `[]` = for every element of that array. */
+  /** Paths that must exist; `[]` = for every element of that (non-empty) array, `[]*` = for every element of that
+   * array, which may be empty (a page without findings). */
   required: string[];
+  /** A11Y-R82 count checks: [array path, number path]; the array must have exactly that many entries. */
+  counts?: [string, string][];
 };
+// A11Y-R82: JSON paths are ARRAYS of keys (with ARR for "any array element"), never joined strings, so a literal key
+// named "native.violations[].helpUrl" is one key and cannot inherit the nested reference or scanned exception.
+const ARR = Symbol('[]');
+const ARR_OPT = Symbol('[]*');
+type Seg = string | typeof ARR | typeof ARR_OPT;
+/** Parse a spec path ("$.a.b[].c", "$.x[]*.y"); spec keys never contain ".", "[" or "]". */
+const specPath = (p: string): Seg[] => [...p.slice(1).matchAll(/\.([^.[\]*]+)|\[\](\*)?/g)].map((m) => m[1] ?? (m[2] ? ARR_OPT : ARR));
+const samePath = (a: readonly Seg[], b: readonly Seg[]) => a.length === b.length && a.every((x, i) => x === b[i] || (x === ARR_OPT && b[i] === ARR) || (x === ARR && b[i] === ARR_OPT));
+const parsedTables = new WeakMap<object, [Seg[], unknown][]>();
+const lookup = <T>(table: Record<string, T>, segs: readonly Seg[]): T | undefined => {
+  let parsed = parsedTables.get(table);
+  if (!parsed) parsedTables.set(table, (parsed = Object.entries(table).map(([p, v]) => [specPath(p), v])));
+  for (const [p, v] of parsed) if (samePath(p, segs)) return v as T;
+  return undefined;
+};
+const getPath = (v: unknown, segs: readonly Seg[]): unknown => segs.reduce<unknown>((x, k) => (x && typeof x === 'object' && typeof k === 'string' && Object.hasOwn(x, k) ? (x as Record<string, unknown>)[k] : undefined), v);
 const AXE_GROUPS = ['violations', 'passes', 'incomplete', 'inapplicable'];
 const UA = ['a11ygate.vercel.app'];
 const JSON_SPECS: Record<Exclude<JsonKind, 'generic'>, JsonSpec> = {
-  manifest: { scanned: { '$.scope.startUrl': 'url', '$.scope.origin': 'url', '$.scope.pages[].url': 'url' }, reference: {}, required: ['$.scope.startUrl', '$.scope.origin'] },
+  manifest: {
+    scanned: { '$.scope.startUrl': 'url', '$.scope.origin': 'url', '$.scope.pages[].url': 'url' }, reference: {},
+    required: ['$.scope.startUrl', '$.scope.origin', '$.scope.pages[].url'], counts: [['$.scope.pages', '$.scope.pagesScanned']],
+  },
   axe: {
     scanned: { '$[].url': 'url', '$[].native.url': 'url', '$[].findings[].url': 'url', '$[].findings[].compatibility.url': 'url' },
     reference: {
@@ -489,7 +742,7 @@ const JSON_SPECS: Record<Exclude<JsonKind, 'generic'>, JsonSpec> = {
       '$[].findings[].helpUrl': ['dequeuniversity.com'], '$[].findings[].compatibility.helpUrl': ['dequeuniversity.com'],
       '$[].native.testEnvironment.userAgent': UA,
     },
-    required: ['$[].url'],
+    required: ['$[].url', '$[].native.url', '$[].findings[]*.url'],
   },
   scan: {
     scanned: {
@@ -501,7 +754,8 @@ const JSON_SPECS: Record<Exclude<JsonKind, 'generic'>, JsonSpec> = {
       '$.findings[].helpUrl': ['dequeuniversity.com'], ...Object.fromEntries(AXE_GROUPS.map((g) => [`$.results[].${g}[].helpUrl`, ['dequeuniversity.com']])),
       '$.options.userAgent': UA, '$.results[].scanConfig.userAgent': UA, '$.results[].testEnvironment.userAgent': UA,
     },
-    required: ['$.startUrl', '$.origin'],
+    required: ['$.startUrl', '$.origin', '$.pages[].url', '$.pages[].finalUrl', '$.findings[]*.pageUrl', '$.results[].url'],
+    counts: [['$.pages', '$.counts.pagesScanned'], ['$.results', '$.counts.pagesScanned'], ['$.findings', '$.counts.findings']],
   },
   sarif: {
     scanned: {
@@ -514,7 +768,7 @@ const JSON_SPECS: Record<Exclude<JsonKind, 'generic'>, JsonSpec> = {
       '$.$schema': ['json.schemastore.org'], '$.runs[].tool.driver.informationUri': ['a11ygate.vercel.app'],
       '$.runs[].tool.driver.rules[].helpUri': ['dequeuniversity.com'], '$.runs[].taxonomies[].informationUri': ['www.w3.org'],
     },
-    required: ['$.runs[].properties.startUrl'],
+    required: ['$.runs[].properties.startUrl', '$.runs[].results[]*.properties.pageUrl', '$.runs[].results[]*.message.text'],
   },
   'screenshot-checks': { scanned: { '$.startUrl': 'url' }, reference: {}, required: [] },
 };
@@ -559,39 +813,45 @@ export function jsonHostCheck(value: unknown, kind: JsonKind = 'generic'): { pro
       else problems.push(...otherProblems(v, path));
     }
   };
-  const walk = (v: unknown, path: string, norm: string, key: string | undefined, parent: Record<string, unknown> | undefined) => {
-    const shape = spec ? spec.scanned[norm] : key !== undefined && SCANNED_KEYS.has(key) ? 'url' : undefined;
+  const walk = (v: unknown, path: string, segs: readonly Seg[], key: string | undefined, parent: Record<string, unknown> | undefined) => {
+    const shape = spec ? lookup(spec.scanned, segs) : key !== undefined && SCANNED_KEYS.has(key) ? 'url' : undefined;
     if (shape === 'url') return scannedValue(path, v);
     if (shape) return embedded(shape, path, v, parent ?? {});
-    const reference = spec ? spec.reference[norm] : key !== undefined && Object.hasOwn(REFERENCE_FIELDS, key) ? REFERENCE_FIELDS[key] : undefined;
+    const reference = spec ? lookup(spec.reference, segs) : key !== undefined && Object.hasOwn(REFERENCE_FIELDS, key) ? REFERENCE_FIELDS[key] : undefined;
     if (typeof v === 'string') {
       if (reference && key === 'userAgent' && spec && !UA_SHAPE.test(v)) problems.push(`${path}: ${v} (not the A11yGate user agent)`);
       problems.push(...otherProblems(v, path, { reference }));
-    } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`, `${norm}[]`, key, parent));
+    } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`, [...segs, ARR], key, parent));
     else if (v && typeof v === 'object') {
       for (const [k, x] of Object.entries(v)) {
         problems.push(...otherProblems(k, `${path} (key)`));
-        walk(x, `${path}.${k}`, `${norm}.${k}`, k, v as Record<string, unknown>);
+        walk(x, `${path}${/^[A-Za-z_$][\w$]*$/.test(k) ? `.${k}` : `[${JSON.stringify(k)}]`}`, [...segs, k], k, v as Record<string, unknown>);
       }
     }
   };
-  walk(value, '$', '$', undefined, undefined);
+  walk(value, '$', [], undefined, undefined);
   for (const req of spec?.required ?? []) {
-    // Expand `[]` over the real arrays: every element must have the field.
-    const segs = req.slice(1).split(/(?=\.)|(?=\[\])/);
+    // Expand `[]` / `[]*` over the real arrays: EVERY element must have the field at its exact (key-array) path.
+    const segs = specPath(req);
     const expand = (v: unknown, i: number, path: string) => {
       if (i === segs.length) return;
       const s = segs[i]!;
-      if (s === '[]') {
-        if (!Array.isArray(v) || v.length === 0) problems.push(`${path}: missing scanned field (expected a non-empty array for ${req})`);
+      if (s === ARR || s === ARR_OPT) {
+        if (!Array.isArray(v) || (s === ARR && v.length === 0)) problems.push(`${path}: missing scanned field (expected ${s === ARR ? 'a non-empty ' : 'an '}array for ${req})`);
         else v.forEach((x, j) => expand(x, i + 1, `${path}[${j}]`));
         return;
       }
-      const k = s.slice(1);
-      if (!v || typeof v !== 'object' || !Object.hasOwn(v, k)) problems.push(`${path}.${k}: missing scanned field`);
-      else expand((v as Record<string, unknown>)[k], i + 1, `${path}.${k}`);
+      if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.hasOwn(v, s)) problems.push(`${path}.${s}: missing scanned field`);
+      else expand((v as Record<string, unknown>)[s], i + 1, `${path}.${s}`);
     };
     expand(value, 0, '$');
+  }
+  for (const [arrPath, numPath] of spec?.counts ?? []) {
+    const arr = getPath(value, specPath(arrPath));
+    const n = getPath(value, specPath(numPath));
+    if (!Array.isArray(arr) || typeof n !== 'number' || arr.length !== n) {
+      problems.push(`${arrPath}: expected ${numPath} (${JSON.stringify(n)}) entries, found ${Array.isArray(arr) ? arr.length : 'no array'}`);
+    }
   }
   return { problems: uniq(problems), scanned };
 }
