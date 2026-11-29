@@ -745,13 +745,18 @@ describe('sample pack host check, A11Y-R82 rerun', () => {
 
 describe('Codex judge 2 regressions', () => {
   // Dotted quads fail anywhere except demo-host mentions and EN 301 549 clause values (in labeled text or
-  // the scan JSON clause field). Short forms fail as whole values with first part >= 10, after address/host/IP
-  // (optional colon or equals), before a port with at least two digits, or after @, slash or backslash.
+  // the scan JSON clause field). Two- and three-part forms that parse as IPv4 fail in prose with first
+  // octet 10, 127, 169, 172 or 192, or with a host cue: address/host/IP (optional colon or equals), a port
+  // with at least two digits, or a preceding @, slash or backslash.
   // Axe rule-help, Mozilla and A11yGate versions and CSS font line heights are exempt from the slash cue.
   it('rejects dotted IPv4 in sample prose and other non-scanned values', async () => {
     const html = await readFile(path.join(dir, 'report.html'), 'utf8');
-    for (const ip of ['192.168.1.1', '10.1', '10.1.2']) {
-      const prose = `Remote address ${ip}`;
+    for (const [ip, prose] of [
+      ['192.168.1.1', 'Remote address 192.168.1.1'],
+      ['10.1', 'Remote address 10.1'],
+      ['10.1.2', 'Remote address 10.1.2'],
+      ['10.1', 'Connect to 10.1 for setup'],
+    ]) {
       const problem = `IP literal ${ip} (`;
       for (const markup of [`<p>${prose}</p>`, `<p data-note="${prose}">Note</p>`, `<!-- ${prose} -->`]) {
         const planted = html.replace('<footer>', `<footer>${markup}`);
@@ -765,6 +770,23 @@ describe('Codex judge 2 regressions', () => {
     }
     expect(numericIpProblems('Remote endpoint 192.168.1.1')).toEqual(['192.168.1.1']);
     expect(numericIpProblems('axe-core 4.14 and 4.10.2')).toEqual([]);
+  });
+
+  it('rejects a bare short IPv4 literal in generated axe snippets', async () => {
+    const name = 'engines/axe.json';
+    const snippet = '<input placeholder="Connect to 10.1 for setup">';
+    const planted = withEntry(await packEntries(), name, (source) => {
+      const axe = JSON.parse(source);
+      const result = axe[0];
+      result.native.violations[0].nodes[0].html = snippet;
+      result.findings[0].snippet = snippet;
+      result.findings[0].compatibility.html = snippet;
+      return JSON.stringify(axe);
+    });
+    const problems = evidencePackHostProblems(planted);
+    for (const field of ['native.violations[0].nodes[0].html', 'findings[0].snippet', 'findings[0].compatibility.html']) {
+      expect(problems.some((p) => p.includes(`${name} $[0].${field}: IP literal 10.1 (`)), field).toBe(true);
+    }
   });
 
   // The axe normalizer always preserves the original Finding, whose url comes from the axe result.

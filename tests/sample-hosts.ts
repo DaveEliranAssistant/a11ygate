@@ -287,9 +287,9 @@ const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f.]*(?:%[\w.~-]+
  *    "SOURCE_DATE_EPOCH=") are not hosts and pass;
  *  - a dotted quad fails anywhere, with the existing exact demo-host mention exception and EN 301 549
  *    clause lists (four-part numbers starting with 9, introduced by "EN 301 549" or in the scan JSON clause field);
- *  - two- and three-part forms fail as the whole value when the first part is at least 10, after "address",
- *    "host" or "IP" (with optional colon or equals), before a port of at least two digits, or after "@", "/" or
- *    "\". The standalone threshold allows the samples' low-numbered versions and WCAG criteria.
+ *  - two- and three-part IPv4 forms fail anywhere when the first octet is 10, 127, 169, 172 or 192.
+ *    Other first octets require a host cue: after "address", "host" or "IP" (with optional colon or equals),
+ *    before a port of at least two digits, or after "@", "/" or "\". This allows versions and WCAG criteria.
  *    Axe rule-help, Mozilla and A11yGate version segments and CSS font line heights are exempt from the slash cue.
  *    Single-digit ratios such as 4.5:1 pass.
  *  - the decimal integer exemption is the CSS sentinel "z-index:2147483647" (INT32_MAX, used by the SAMPLE watermark);
@@ -312,7 +312,7 @@ export function numericIpProblems(value: string, en301549Field = false): string[
       /\bEN 301 549(?:\s+9(?:\.\d+){3}(?:\s*,|\s+and))*\s+$/.test(before));
     const slashIsVersionOrLineHeight = hostBefore && before.endsWith('/') && ((/\/rules\/axe\/$/.test(before) && after.startsWith('/')) ||
       /(?:Mozilla|A11yGate)\/$/.test(before) || /\bfont:[^;{}]*\dpx\/$/.test(before));
-    const shortHost = ip.parts >= 2 && ip.parts <= 3 && ((whole === tok && ip.value >= 10 * 2 ** 24) ||
+    const shortHost = ip.parts >= 2 && ip.parts <= 3 && ([10, 127, 169, 172, 192].includes(ip.value >>> 24) ||
       /\b(?:address|host|ip)\s*[:=]?\s*$/i.test(before) || /^:\d{2}/.test(after) ||
       (hostBefore && !slashIsVersionOrLineHeight));
     const loopback = ip.value >= 0x7f000000 && ip.value <= 0x7fffffff;
