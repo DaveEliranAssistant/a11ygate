@@ -17,7 +17,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, expect, test } from '@playwright/test';
 import { pdfInfo } from '../tests/pdf-info';
-import { evidencePackHostProblems, fileHostProblems, isScannedOk, readZipEntries, textHostProblems } from '../tests/sample-hosts';
+import {
+  evidencePackHostProblems, fileHostProblems, htmlFragmentProblems, isScannedOk, markdownFragmentProblems, readZipEntries, textHostProblems,
+} from '../tests/sample-hosts';
 
 const repoRoot = path.resolve(__dirname, '..');
 const committed = path.join(repoRoot, 'docs/samples');
@@ -83,11 +85,12 @@ test.describe('sample pack checkers (A11Y-R79)', () => {
     // Rerun after judge 1: only inside the generator's reference SECTION (how-to-fix References list, Markdown finding
     // line below "## Findings by"); the same markup on its own is not a reference.
     const item = '<li><a href="https://dequeuniversity.com/rules/axe/4.14/label?application=playwright">Engine rule help<span class="sr"> for label</span></a></li>';
-    expect(textHostProblems(item)).toHaveLength(1);
-    expect(textHostProblems(`<section id="how-to-fix" aria-labelledby="how-to-fix-h">\n<section id="fix-1">\n<p><strong>References:</strong></p><ul>${item}</ul>\n</section>\n</section>`)).toEqual([]);
-    expect(textHostProblems('<a href="https://dequeuniversity.com/rules/axe/4.14/label">x</a>')).toHaveLength(1);
+    // A11Y-R82: HTML / Markdown snippets go through the structural (parsed) checker.
+    expect(htmlFragmentProblems(item)).toHaveLength(1);
+    expect(htmlFragmentProblems(`<section id="how-to-fix" aria-labelledby="how-to-fix-h">\n<section id="fix-1">\n<p><strong>References:</strong></p><ul>${item}</ul>\n</section>\n</section>`)).toEqual([]);
+    expect(htmlFragmentProblems('<a href="https://dequeuniversity.com/rules/axe/4.14/label">x</a>')).toHaveLength(1);
     expect(textHostProblems('Site: http://127.0.0.1:4173/ [rule guidance](https://dequeuniversity.com/rules/axe/4.14/label?application=playwright)')).toHaveLength(1);
-    expect(textHostProblems('\n## Findings by severity\n\n- [new] **label** (critical) on `http://127.0.0.1:4173/` — `#email` — x — [rule guidance](https://dequeuniversity.com/rules/axe/4.14/label?application=playwright)\n')).toEqual([]);
+    expect(markdownFragmentProblems('\n## Findings by severity\n\n- [new] **label** (critical) on `http://127.0.0.1:4173/` — `#email` — x — [rule guidance](https://dequeuniversity.com/rules/axe/4.14/label?application=playwright)\n')).toEqual([]);
     expect(fileHostProblems('x.json', '{"startUrl": "127.1:4173/"}')).not.toEqual([]);
     expect(textHostProblems('Site: http://127.0.0.1:4173/ [rule guidance](https://www.w3.org/WAI/x)')).toHaveLength(1);
     expect(textHostProblems('Site: https://example.com/')).toHaveLength(1);
@@ -96,7 +99,8 @@ test.describe('sample pack checkers (A11Y-R79)', () => {
     expect(fileHostProblems('x.json', '{"url": "https://dequeuniversity.com/"}')).toHaveLength(1);
     expect(textHostProblems('http://localhost:3000/')).not.toEqual([]);
     // Review 3: protocol-relative URLs and loopback aliases normalised by new URL() fail too.
-    expect(textHostProblems('Start URL: <code>//example.com/</code>')).toHaveLength(1);
+    expect(htmlFragmentProblems('<p>Start URL: <code>//example.com/</code></p>')).toHaveLength(1);
+    expect(fileHostProblems('x.json', '{"startUrl": null}')).toHaveLength(1);
     expect(fileHostProblems('x.json', '{"url": "http://127.1:4173/"}')).toHaveLength(1);
     expect(isScannedOk('http://127.1:4173/')).toBe(false);
     const entries = [

@@ -22,6 +22,8 @@ These are the files a pilot produces, so you can see them before you start one. 
 
 Every scanned page is on 127.0.0.1. The only other hosts in the files are reference links the CLI writes into every report: rule documentation (W3C WCAG pages, axe-core rule help), the SARIF schema and the A11yGate site (also in the scanner's user agent). No other site was scanned.
 
+The test suite checks this by parsing every sample file (HTML, JSON, JUnit XML, Markdown; see `tests/sample-hosts.ts`). The PNG screenshots are out of scope for that host check: their pixels are not read. They are checked only for the SAMPLE marking (banner, disclaimer and watermark visible on the captured page, recorded with each PNG's SHA-256 in `screenshot-checks.json`).
+
 The samples show what automated testing finds on one small demo app. They do not show what a scan of your site will find, and they cover only part of WCAG.
 
 Automated testing only. Not a WCAG audit, certification or legal advice.
