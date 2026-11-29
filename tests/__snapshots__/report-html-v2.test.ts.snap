@@ -53,7 +53,7 @@ section>section{border-top:1px solid var(--border);margin-top:1rem}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media print{
 :root{--bg:#ffffff;--surface:#f2f2f2;--text:#1a1a1a;--muted:#4a4a4a;--link:#0b57d0;--border:#767676;--critical:#a00000;--serious:#8a3a00;--moderate:#6b4e00;--minor:#2f4f6f;--unknown:#4a4a4a}
-body{max-width:none;padding:0;font-size:11pt;color:#000;background:#fff}
+body{max-width:none;padding:0;font-size:11pt;font-variant-ligatures:none;color:#000;background:#fff}
 nav{display:none}
 a{color:#000;text-decoration:underline}
 #how-to-fix a[href^="http"]::after{content:" (" attr(href) ")";font-size:9pt;word-break:break-all}

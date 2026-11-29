@@ -118,7 +118,7 @@ ${toc}
 export function pdfFooterTemplate(lang: ReportLang = DEFAULT_REPORT_LANG): string {
   const t = htmlTranslator(lang);
   const page = t.t('pdf.footer.page', { page: '<span class="pageNumber"></span>', total: '<span class="totalPages"></span>' });
-  return `<div style="font:8pt system-ui,sans-serif;color:#000;width:100%;margin:0 14mm;display:flex;justify-content:space-between;gap:6mm"${t.dir === 'rtl' ? ' dir="rtl"' : ''}><span${verbatimAttrs(t)}>${esc(AUTOMATED_TESTING_DISCLAIMER)}</span><span>${page}</span></div>`;
+  return `<div style="font:8pt system-ui,sans-serif;font-variant-ligatures:none;color:#000;width:100%;margin:0 14mm;display:flex;justify-content:space-between;gap:6mm"${t.dir === 'rtl' ? ' dir="rtl"' : ''}><span${verbatimAttrs(t)}>${esc(AUTOMATED_TESTING_DISCLAIMER)}</span><span>${page}</span></div>`;
 }
 
 /** Empty header: Chromium otherwise prints the title and date. */
