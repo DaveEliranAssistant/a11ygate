@@ -67,11 +67,11 @@ for (const mode of ['invoice', 'checkout'] as const) {
         const checkout = main.getByRole('link', { name: `Subscribe — ${price}/year`, exact: true });
         await expect(checkout).toHaveAttribute('href', testCheckout);
         await expect(checkout).toHaveAttribute('rel', 'noopener');
-        await expect(main.getByRole('link', { name: 'Request an invoice' })).toHaveCount(0);
+        await expect(main.getByRole('link', { name: 'invoice on request' })).toHaveCount(0);
       } else {
-        await expect(main.getByRole('link', { name: 'Request an invoice' })).toHaveAttribute('href', PILOT_REQUEST_HREF);
+        await expect(main.getByRole('link', { name: 'invoice on request' })).toHaveAttribute('href', PILOT_REQUEST_HREF);
         await expect(main.getByRole('link', { name: /^Subscribe/ })).toHaveCount(0);
-        await page.getByRole('link', { name: 'Request an invoice' }).click();
+        await page.getByRole('link', { name: 'invoice on request' }).click();
         await expect(page.locator('#waitlist-heading')).toBeVisible();
         await page.goto(`${base}/pricing`);
       }

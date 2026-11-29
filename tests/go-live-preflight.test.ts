@@ -53,7 +53,7 @@ it('describes the enabled offer with the waitlist and invoice fallbacks', () => 
   const result = run({ A11YGATE_PRICING_ENABLED: '1' });
   expect(result.status).toBe(0);
   expect(result.stdout).toContain(`${annualPrice} per year`);
-  expect(result.stdout).toContain('Request an invoice → Waitlist form (/#waitlist-heading)');
+  expect(result.stdout).toContain('invoice on request → Waitlist form (/#waitlist-heading)');
   expect(result.stdout).toContain('Pilot request form');
   expect(result.stdout).toContain('invoice on request');
 });
@@ -64,7 +64,7 @@ it('describes the mailto CTA and invoice link without exposing the address or qu
     A11YGATE_PILOT_REQUEST_URL: 'mailto:private@example.test?subject=private-subject',
   });
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('Request an invoice → mailto: (address redacted)');
+  expect(result.stdout).toContain('invoice on request → mailto: (address redacted)');
   expect(result.stdout + result.stderr).not.toContain('private');
 });
 

@@ -1,6 +1,9 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { CheckoutButton } from '@/components/CheckoutButton';
 import pricing from '@/config/pricing.json';
 import { getCheckoutUrl } from '@/lib/billing';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
@@ -40,6 +43,22 @@ it('uses the configured amount and term and selects payment from the validated e
     expect(quoteHtml(customer, '2026-12-21', getCheckoutUrl({ A11YGATE_CHECKOUT_URL: value }, warn))).toContain('invoice on request');
   }
   expect(warn).toHaveBeenCalledTimes(2);
+});
+
+it('uses the same invoice fallback in pricing, the quote payment line, and the owner runbook', async () => {
+  vi.stubEnv('A11YGATE_CHECKOUT_URL', '');
+  try {
+    const pricingHtml = renderToStaticMarkup(createElement(CheckoutButton));
+    const quote = quoteHtml(customer, '2026-12-21', getCheckoutUrl({}));
+    const runbook = await readFile('docs/pilot/owner-runbook.md', 'utf8');
+    const invoiceFallback = 'invoice on request';
+
+    expect(pricingHtml).toMatch(new RegExp(`^<a [^>]+>${invoiceFallback}</a>$`));
+    expect(quote).toContain(`<dt>Payment</dt><dd>${invoiceFallback}</dd>`);
+    expect(runbook).toContain(`Leave it unset in either place to show “${invoiceFallback}” there.`);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 const site = 'http://localhost/';

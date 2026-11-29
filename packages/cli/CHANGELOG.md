@@ -8,14 +8,23 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
+- **A11Y-R81:** List prospect authorization flags in CLI usage, record the CI demo time, and align the pricing fallback and owner runbook with the pilot flow.
+
 - Disable font ligatures in customer-facing PDFs to keep copied text intact.
 
 - **AC-30:** `a11ygate --help` / `-h` (also used by `a11ygate ci --help`), `a11ygate doctor --help` / `-h` and `a11ygate report --help` now print the exact line "Automated testing only. Not a WCAG audit, certification or legal advice." Every other command's `--help` already did; a test now checks all of them.
-- **A11Y-R78:** `a11ygate outreach kit` renders private prospect drafts, an HTML/PDF one-pager and sample results offline. `a11ygate prospect --outreach-data` opts into saving scan data with its approval manifest for kit generation.
+- **A11Y-R78:** `a11ygate outreach kit` renders private prospect drafts, an HTML/PDF one-pager and sample results offline. `a11ygate prospect --outreach-data` opts into saving scan data with its approval manifest for kit generation ([#99](https://github.com/DaveEliranAssistant/a11ygate/pull/99)).
+- **A11Y-R73:** Scan Markdown includes the automated-testing disclaimer even without a baseline ([#92](https://github.com/DaveEliranAssistant/a11ygate/pull/92)).
+- **A11Y-R74:** `npm run pilot:bundle` builds a commit-pinned CLI tarball for pilot customers ([#93](https://github.com/DaveEliranAssistant/a11ygate/pull/93)).
+- **A11Y-R75:** Refresh 0.2.0 release readiness and correct references to the unpublished npm `next` tag ([#94](https://github.com/DaveEliranAssistant/a11ygate/pull/94)).
+- **A11Y-R76:** Tag pilot requests in the waitlist and provide an owner-only CSV export ([#95](https://github.com/DaveEliranAssistant/a11ygate/pull/95)).
+- **A11Y-R77:** Add draft outreach templates from warm introductions through conversion ([#96](https://github.com/DaveEliranAssistant/a11ygate/pull/96)).
+- **A11Y-R79:** Build demo-based sample PDFs, screenshots, and an evidence pack ([#98](https://github.com/DaveEliranAssistant/a11ygate/pull/98)).
+- **A11Y-R80:** Add an owner preflight for the pilot-request destination, pricing flag, and checkout configuration ([#97](https://github.com/DaveEliranAssistant/a11ygate/pull/97)).
 
 ### GitLab merge request rule (A11Y-R72)
 
-- **A11Y-R72:** `init --target gitlab` creates the root `.gitlab-ci.yml` when it does not exist, with a local include of `.gitlab-ci.a11ygate.yml` and a `workflow: rules` entry for `merge_request_event` (plus branch and tag rules, so those pipelines keep running). GitLab does not use rules from `include:` files to create merge request pipelines, so an include alone is not enough. If the root `.gitlab-ci.yml` or `.gitlab-ci.a11ygate.yml` is a symlink (live or dangling), init refuses before writing anything (exit 2, also with `--force`). When a root `.gitlab-ci.yml` already exists (regular file or directory), init never reads or edits it, even with `--force`: it still writes the other starter files, prints the include and rule snippet to paste in yourself, and exits with code 2. The old "add this include entry" hint is gone. If a starter path is a hard link to the existing root file, init refuses before writing anything (exit 2). If `.gitlab-ci.a11ygate.yml` exists and is a hard link (more than one name), init also refuses before writing anything (exit 2, also with `--force`). `--force` still rewrites existing starters in place for every target, exactly as before. GitHub, Jenkins and Azure DevOps init output is unchanged. GitLab docs (quickstart, init guide, GitLab guide, owner runbook) describe the same flow.
+- **A11Y-R72:** `init --target gitlab` creates the root `.gitlab-ci.yml` when it does not exist, with a local include of `.gitlab-ci.a11ygate.yml` and a `workflow: rules` entry for `merge_request_event` (plus branch and tag rules, so those pipelines keep running). GitLab does not use rules from `include:` files to create merge request pipelines, so an include alone is not enough. If the root `.gitlab-ci.yml` or `.gitlab-ci.a11ygate.yml` is a symlink (live or dangling), init refuses before writing anything (exit 2, also with `--force`). When a root `.gitlab-ci.yml` already exists (regular file or directory), init never reads or edits it, even with `--force`: it still writes the other starter files, prints the include and rule snippet to paste in yourself, and exits with code 2. The old "add this include entry" hint is gone. If a starter path is a hard link to the existing root file, init refuses before writing anything (exit 2). If `.gitlab-ci.a11ygate.yml` exists and is a hard link (more than one name), init also refuses before writing anything (exit 2, also with `--force`). `--force` still rewrites existing starters in place for every target, exactly as before. GitHub, Jenkins and Azure DevOps init output is unchanged. GitLab docs (quickstart, init guide, GitLab guide, owner runbook) describe the same flow ([#91](https://github.com/DaveEliranAssistant/a11ygate/pull/91)).
 
 ### Pilot funnel (A11Y-R63 to A11Y-R70)
 

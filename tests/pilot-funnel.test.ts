@@ -254,3 +254,22 @@ it('lists every BLOCKED-on-Eliran item from R63-R69 as a runbook checkbox', asyn
     expect(runbook, step).toMatch(new RegExp(`^##+ .*${step}`, 'mi'));
   }
 });
+
+// Hand-kept from the ELIRAN-ONLY lines in tasks-2026-11-24.md.
+const ELIRAN_ONLY_ITEMS: Record<string, string[]> = {
+  R74: ['Eliran sends the commit-stamped tarball, `SHA256SUMS`, and `INSTALL.md` directly to the customer', 'Any GitHub Release attachment or npm publication is also Eliran-only'],
+  R75: ['Decide whether to publish 0.2.0 to `next` or `latest`', 'npm login', 'Sign off on a new §6 gate'],
+  R76: ['List pilot requests (Eliran only)', 'Set `DATABASE_URL` in your shell using the production database connection string',
+    'pilot-requests -- --i-am-the-owner', 'Approve turning `A11YGATE_PRICING_ENABLED` on in production'],
+  R77: ['Every step that sends something to a person outside the project is done by Eliran by hand', 'Review and approve the Hebrew wording'],
+  R78: ['Approve each real prospect and run `a11ygate prospect` on the real site yourself', 'Send every outreach message, kit, or sample yourself'],
+  R79: ['Send every outreach message, kit, or sample yourself', 'Approve turning `A11YGATE_PRICING_ENABLED` on in production'],
+  R80: ['**ELIRAN-ONLY.** Set Vercel environment variables and deploy'],
+};
+
+it('records every Eliran-only responsibility from R74-R80 in the runbook', async () => {
+  const runbook = await readFile('docs/pilot/owner-runbook.md', 'utf8');
+  for (const [task, needles] of Object.entries(ELIRAN_ONLY_ITEMS)) {
+    for (const needle of needles) expect(runbook, `${task}: ${needle}`).toContain(needle);
+  }
+});

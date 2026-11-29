@@ -4,7 +4,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 This runbook is for Eliran (the owner). It lists the steps for one pilot, from the first prospect scan to the checkout link or invoice. Every step that sends something to a person outside the project is done by Eliran by hand. No A11yGate command sends email, messages or notifications.
 
-The whole path runs offline on fixtures in `tests/pilot-funnel.test.ts` (A11Y-R70): prospect summary from a saved scan, `init --target gitlab --pilot`, scan, baseline, a regression that fails the gate, three evidence packs, the pilot report and the draft quote. The test checks that each artifact carries the disclaimer and that the quote price matches [`config/pricing.json`](../../config/pricing.json) ($990 per year after a free 21-day pilot at $0).
+The whole path runs offline on fixtures in `tests/pilot-funnel.test.ts` (A11Y-R70): prospect summary from a saved scan, `init --target gitlab --pilot`, scan, baseline, a regression that fails the gate, three evidence packs, the pilot report and the draft quote. The test checks the disclaimer in the prospect summary HTML and manifest, generated GitLab and A11yGate configuration files, kickoff checklist and success criteria, HTML and Markdown scan reports, HTML and Markdown reports and manifests inside the evidence packs, and pilot results and quote HTML. It also checks that the quote price matches [`config/pricing.json`](../../config/pricing.json) ($990 per year after a free 21-day pilot at $0).
 
 ## Before the first pilot: owner decisions (BLOCKED on Eliran)
 
@@ -35,8 +35,13 @@ Pilot terms (A11Y-R66):
 
 Prospect scans (A11Y-R67):
 
-- [ ] Approve each real prospect before any URL outside `config/own-hosts.json` is scanned, and record who approved it and the written permission with `--authorized-by` and `--authorization-note`.
+- [ ] Approve each real prospect and run `a11ygate prospect` on the real site yourself. For a URL outside `config/own-hosts.json`, record who approved it and the written permission with `--authorized-by` and `--authorization-note`.
 - [ ] Send every prospect report yourself. The CLI only writes local files.
+
+Outreach and samples (A11Y-R77–R79):
+
+- [ ] Review and approve the Hebrew wording before use.
+- [ ] Send every outreach message, kit, or sample yourself.
 
 Demo kit (A11Y-R68): no owner decision.
 
@@ -48,7 +53,8 @@ Pilot results and quote (A11Y-R69):
 
 npm package:
 
-- [ ] Decide whether to publish 0.2.0: `npm login` and publish 0.2.0 to the `next` tag are owner actions. The npm `latest` tag is 0.1.0; nothing here publishes.
+- [ ] Decide whether to publish 0.2.0 to `next` or `latest`. The current release plan targets `next`, and npm `latest` is 0.1.0.
+- [ ] Sign off on a new §6 gate for the release candidate and run `npm login` before publishing. See the [release readiness refresh](../releases/0.2.0-readiness-refresh-2026-11.md).
 
 ## Flip the switch
 

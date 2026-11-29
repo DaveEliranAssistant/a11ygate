@@ -23,7 +23,8 @@ Start with the [README](../README.md) (quickstart, CI matrix, troubleshooting su
 - [Troubleshooting](troubleshooting.md): `doctor` messages and gate exit-2 errors
 - [Pilot onboarding kit](pilot/README.md): 30-minute quickstart, kickoff checklist, success-criteria template and a pilot terms draft (draft: needs review before use)
 - [Outreach kit](pilot/outreach/README.md): DRAFT message templates for warm intros through conversion (Eliran sends each one himself; never sent automatically)
-- [Owner runbook](pilot/owner-runbook.md): per-pilot steps from prospect scan to checkout link or invoice, with every open owner decision as a checkbox
+- [Sample deliverables](samples/README.md): prospect summary, pilot results, draft quote and evidence from the demo app
+- [Owner runbook](pilot/owner-runbook.md): per-pilot steps from prospect scan to checkout link or invoice, with owner checklists for release, outreach and deployment
 
 ## Scanning and configuration
 

@@ -6,6 +6,6 @@ export function CheckoutButton() {
   return url ? (
     <a href={url} rel="noopener">Subscribe — {annualPrice}/year</a>
   ) : (
-    <a href={getPilotRequestHref()}>Request an invoice</a>
+    <a href={getPilotRequestHref()}>invoice on request</a>
   );
 }

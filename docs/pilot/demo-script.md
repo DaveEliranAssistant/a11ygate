@@ -38,7 +38,7 @@ The regression toggle adds one icon-only "remove item" button with no accessible
 | 7. Summary | 1:00 | `a11ygate prospect --from scan-3-gate --company '<name>' --out-dir prospect-out --offer`, open `prospect-summary.pdf` | "This one-pager is what I'd leave with you. The offer block comes from our pricing config; today that's a 21-day pilot at no cost, then $990 a year." |
 | 8. Questions | 1:30 | [Objections](#likely-objections-and-honest-answers) | Answer from the limits pages; don't stretch. |
 
-Total: 10 minutes of talk (the per-step minutes above add up to 10:00); the scripted commands themselves take under 15 seconds on the worker Mac. The CI runner time is printed as `demo kit total <ms>` in the e2e log (`e2e/demo-kit.spec.ts`).
+The talk track takes 10 minutes. See the [run log](#run-log) for the local and CI timings.
 
 ## Likely objections and honest answers
 
@@ -56,7 +56,7 @@ Answers come from [what A11yGate does not do](../what-a11ygate-does-not-do.md) a
 
 ## Run log
 
-Recorded by running `node scripts/demo.mjs --ci` on the worker Mac (Intel Core i9-9880H, macOS 15.7.4, Node v20.19.6), 2026-11-19, on branch `a11y-r68-demo-kit` based on `main` at `0f59f36`. Wall clock measured with `/usr/bin/time -p`: **real 12.98 s** (user 14.33 s, sys 3.57 s). The port and temporary path differ per run; the temporary path is trimmed to "…".
+Local Mac run, recorded by running `node scripts/demo.mjs --ci` on the worker Mac (Intel Core i9-9880H, macOS 15.7.4, Node v20.19.6), 2026-11-19, on branch `a11y-r68-demo-kit` based on `main` at `0f59f36`. Wall clock measured with `/usr/bin/time -p`: **real 12.98 s** (user 14.33 s, sys 3.57 s). The port and temporary path differ per run; the temporary path is trimmed to "…".
 
 ```text
 A11yGate demo: CI gate with evidence, not an overlay.
@@ -115,7 +115,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 DEMO_SUMMARY {"ok":true,"failures":[], …}
 ```
 
-The CI-runner timing is not recorded here: `tests/demo-kit.test.ts` runs the same script in `npm test`, fails if it takes 3 minutes or more, and prints `demo kit total <ms>` in the CI log.
+The R68 CI run recorded **11681 ms (linux-x64, Node 22)**. The Playwright test in [`e2e/demo-kit.spec.ts`](../../e2e/demo-kit.spec.ts) prints `demo kit total <ms>` in the CI log.
 
 ## Optional: the same flow on our own site (manual, not run in tests)
 
