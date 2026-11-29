@@ -277,6 +277,20 @@ export function parseIpv4(token: string): { value: number; parts: number; radix:
 }
 const NUMERIC_CANDIDATE = /(?<![\w.%-])(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+)){0,3}(?![\w%-]|\.\w)/gi;
 const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f.]*(?:%[\w.~-]+)?(?![\w:])/gi;
+// Selected blocks from the IANA IPv4 Special-Purpose Address Registry, as [network value, prefix length].
+const SHORT_IPV4_HOST_RANGES = [
+  [0x0a000000, 8],  // 10.0.0.0/8 (private use)
+  [0x64400000, 10], // 100.64.0.0/10 (shared address space)
+  [0x7f000000, 8],  // 127.0.0.0/8 (loopback)
+  [0xa9fe0000, 16], // 169.254.0.0/16 (link-local)
+  [0xac100000, 12], // 172.16.0.0/12 (private use)
+  [0xc0000000, 24], // 192.0.0.0/24 (IETF protocol assignments)
+  [0xc0000200, 24], // 192.0.2.0/24 (documentation)
+  [0xc0a80000, 16], // 192.168.0.0/16 (private use)
+  [0xc6120000, 15], // 198.18.0.0/15 (benchmarking)
+  [0xc6336400, 24], // 198.51.100.0/24 (documentation)
+  [0xcb007100, 24], // 203.0.113.0/24 (documentation)
+];
 /**
  * Numeric IP literals in a value that is not a scanned field. The rule (A11Y-R82):
  *  - any numeric spelling that parses (WHATWG IPv4) into 127.0.0.0/8 fails ANYWHERE, except the literal "127.0.0.1":
@@ -287,8 +301,8 @@ const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f.]*(?:%[\w.~-]+
  *    "SOURCE_DATE_EPOCH=") are not hosts and pass;
  *  - a dotted quad fails anywhere, with the existing exact demo-host mention exception and EN 301 549
  *    clause lists (four-part numbers starting with 9, introduced by "EN 301 549" or in the scan JSON clause field);
- *  - two- and three-part IPv4 forms fail anywhere when the first octet is 10, 127, 169, 172 or 192.
- *    Other first octets require a host cue: after "address", "host" or "IP" (with optional colon or equals),
+ *  - two- and three-part IPv4 forms fail anywhere when the parsed value falls in SHORT_IPV4_HOST_RANGES.
+ *    Other plain decimal short forms require a host cue: after "address", "host" or "IP" (with optional colon or equals),
  *    before a port of at least two digits, or after "@", "/" or "\". This allows versions and WCAG criteria.
  *    Axe rule-help, Mozilla and A11yGate version segments and CSS font line heights are exempt from the slash cue.
  *    Single-digit ratios such as 4.5:1 pass.
@@ -312,7 +326,8 @@ export function numericIpProblems(value: string, en301549Field = false): string[
       /\bEN 301 549(?:\s+9(?:\.\d+){3}(?:\s*,|\s+and))*\s+$/.test(before));
     const slashIsVersionOrLineHeight = hostBefore && before.endsWith('/') && ((/\/rules\/axe\/$/.test(before) && after.startsWith('/')) ||
       /(?:Mozilla|A11yGate)\/$/.test(before) || /\bfont:[^;{}]*\dpx\/$/.test(before));
-    const shortHost = ip.parts >= 2 && ip.parts <= 3 && ([10, 127, 169, 172, 192].includes(ip.value >>> 24) ||
+    const shortHost = ip.parts >= 2 && ip.parts <= 3 && (SHORT_IPV4_HOST_RANGES.some(([network, prefix]) =>
+      ip.value >= network && ip.value < network + 2 ** (32 - prefix)) ||
       /\b(?:address|host|ip)\s*[:=]?\s*$/i.test(before) || /^:\d{2}/.test(after) ||
       (hostBefore && !slashIsVersionOrLineHeight));
     const loopback = ip.value >= 0x7f000000 && ip.value <= 0x7fffffff;

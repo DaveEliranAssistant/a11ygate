@@ -745,8 +745,10 @@ describe('sample pack host check, A11Y-R82 rerun', () => {
 
 describe('Codex judge 2 regressions', () => {
   // Dotted quads fail anywhere except demo-host mentions and EN 301 549 clause values (in labeled text or
-  // the scan JSON clause field). Two- and three-part forms that parse as IPv4 fail in prose with first
-  // octet 10, 127, 169, 172 or 192, or with a host cue: address/host/IP (optional colon or equals), a port
+  // the scan JSON clause field). Two- and three-part forms fail in prose when their parsed IPv4 value
+  // falls in 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+  // 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24 or 203.0.113.0/24.
+  // Other plain decimal short forms require a host cue: address/host/IP (optional colon or equals), a port
   // with at least two digits, or a preceding @, slash or backslash.
   // Axe rule-help, Mozilla and A11yGate versions and CSS font line heights are exempt from the slash cue.
   it('rejects dotted IPv4 in sample prose and other non-scanned values', async () => {
@@ -772,9 +774,20 @@ describe('Codex judge 2 regressions', () => {
     expect(numericIpProblems('axe-core 4.14 and 4.10.2')).toEqual([]);
   });
 
-  it('rejects a bare short IPv4 literal in generated axe snippets', async () => {
+  it('uses the parsed IPv4 range for short forms without a host cue', () => {
+    for (const ip of ['10.1', '100.64.1', '100.127.65535', '127.1', '169.254.1', '172.31.1',
+      '192.1', '192.0.513', '192.168.1', '198.19.1', '198.51.25601', '203.0.28929']) {
+      expect(numericIpProblems(`Connect to ${ip} for setup`), ip).toEqual([ip]);
+    }
+    for (const version of ['4.14', '100.63.65535', '100.128.0', '169.253.1', '172.32.1',
+      '192.0.257', '198.20.1']) {
+      expect(numericIpProblems(`Version ${version} is available`), version).toEqual([]);
+    }
+  });
+
+  it.each(['10.1', '100.64.1'])('rejects bare short IPv4 literal %s in generated axe snippets', async (ip) => {
     const name = 'engines/axe.json';
-    const snippet = '<input placeholder="Connect to 10.1 for setup">';
+    const snippet = `<input placeholder="Connect to ${ip} for setup">`;
     const planted = withEntry(await packEntries(), name, (source) => {
       const axe = JSON.parse(source);
       const result = axe[0];
@@ -785,7 +798,7 @@ describe('Codex judge 2 regressions', () => {
     });
     const problems = evidencePackHostProblems(planted);
     for (const field of ['native.violations[0].nodes[0].html', 'findings[0].snippet', 'findings[0].compatibility.html']) {
-      expect(problems.some((p) => p.includes(`${name} $[0].${field}: IP literal 10.1 (`)), field).toBe(true);
+      expect(problems.some((p) => p.includes(`${name} $[0].${field}: IP literal ${ip} (`)), field).toBe(true);
     }
   });
 
