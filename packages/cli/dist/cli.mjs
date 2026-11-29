@@ -8758,6 +8758,28 @@ var CI_FILES = {
 };
 var CI_TARGETS = Object.keys(CI_FILES);
 
+// packages/cli/src/init-gitlab.ts
+var GITLAB_ROOT_FILE = ".gitlab-ci.yml";
+var GITLAB_ROOT_SNIPPET = `include:
+  - local: '${CI_FILES.gitlab}'
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+`;
+var GITLAB_ROOT_TEMPLATE = `# ${AUTOMATED_TESTING_DISCLAIMER}
+# Root pipeline written by a11ygate init. The A11yGate job lives in ${CI_FILES.gitlab}.
+# GitLab creates merge request pipelines only when the root .gitlab-ci.yml has a
+# matching rule; rules inside included files do not count. The branch and tag rules
+# keep branch and tag pipelines running. See integrations/gitlab/README.md.
+${GITLAB_ROOT_SNIPPET}`;
+function gitlabRootLeftUnchanged() {
+  return `Left existing ${GITLAB_ROOT_FILE} unchanged (init never edits it). GitLab creates merge request pipelines only when the root ${GITLAB_ROOT_FILE} itself has a merge_request_event rule; an include alone is not enough. The other starter files were written as usual. Add this to ${GITLAB_ROOT_FILE} yourself, then open a test merge request. Add the local entry to your include: list. If the file has no top-level workflow: key, paste the workflow: block as is. If it has a top-level workflow: without rules: (for example only name:), do not paste a second workflow: key; add the rules: list from the snippet under your existing workflow:, keeping its other keys. If it already has workflow: rules, add only the merge_request_event rule to that list, after your own when: never exclusion rules and before any catch-all rule (GitLab uses the first matching rule):
+${GITLAB_ROOT_SNIPPET}`;
+}
+
 // packages/cli/src/init-pilot.ts
 var lengthDays = pricing_default.pilot.lengthDays;
 var schemaUrl = "https://raw.githubusercontent.com/DaveEliranAssistant/a11ygate/main/schema/pilot-success.schema.json";
@@ -9046,6 +9068,59 @@ async function writeStarter(cwd, file, content, force, stdout) {
 `);
   return true;
 }
+async function refuseGitlabSymlinks(cwd) {
+  const root = await realpath2(cwd);
+  for (const file of [GITLAB_ROOT_FILE, CI_FILES.gitlab]) {
+    const info = await lstat4(path16.join(root, file)).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (info?.isSymbolicLink()) {
+      const snippet = file === GITLAB_ROOT_FILE ? ` Then make sure the root ${GITLAB_ROOT_FILE} contains:
+${GITLAB_ROOT_SNIPPET}` : "";
+      throw new Error(`${file} is a symlink; refusing to write anything (also with --force). Replace ${file} with a regular file (or remove it) and re-run init.${snippet}`);
+    }
+  }
+}
+async function refuseGitlabRootAliases(cwd, files) {
+  const root = await realpath2(cwd);
+  const existing = await lstat4(path16.join(root, GITLAB_ROOT_FILE)).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (!existing) return;
+  for (const file of files) {
+    const info = await lstat4(path16.join(root, file)).catch((error) => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      return null;
+    });
+    if (info && info.dev === existing.dev && info.ino === existing.ino) {
+      throw new Error(`${file} is a hard link to the existing ${GITLAB_ROOT_FILE}; refusing to write anything so ${GITLAB_ROOT_FILE} stays unchanged. Remove the link (or rename the file) and re-run init.`);
+    }
+  }
+}
+async function refuseGitlabStarterHardLink(cwd) {
+  const file = CI_FILES.gitlab;
+  const info = await lstat4(path16.join(await realpath2(cwd), file)).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (info?.isFile() && info.nlink > 1) {
+    throw new Error(`${file} is a hard link (it has ${info.nlink} names); refusing to write anything (also with --force) so the other names stay unchanged. Replace ${file} with a regular file that has one name (or remove it) and re-run init.`);
+  }
+}
+async function createGitlabRoot(cwd, stdout) {
+  const destination = path16.join(await realpath2(cwd), GITLAB_ROOT_FILE);
+  try {
+    await writeFile8(destination, GITLAB_ROOT_TEMPLATE, { encoding: "utf8", flag: constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW });
+  } catch (error) {
+    if (error.code === "EEXIST") return false;
+    throw error;
+  }
+  stdout(`Wrote ${GITLAB_ROOT_FILE}
+`);
+  return true;
+}
 async function runInit(argv2, io = {}) {
   const stdout = io.stdout ?? ((s) => process.stdout.write(s));
   const stderr = io.stderr ?? ((s) => process.stderr.write(s));
@@ -9097,6 +9172,12 @@ async function runInit(argv2, io = {}) {
     }
     validate(options);
     const cwd = io.cwd ?? process.cwd();
+    const starterFiles = [".a11ygate.yml", CI_FILES[options.target], ...options.pilot ? ["a11ygate-pilot/success-criteria.yml", "a11ygate-pilot/KICKOFF.md"] : []];
+    if (options.target === "gitlab") {
+      await refuseGitlabSymlinks(cwd);
+      await refuseGitlabRootAliases(cwd, starterFiles);
+      await refuseGitlabStarterHardLink(cwd);
+    }
     if (options.baseline) {
       const existing = await lstat4(path16.join(cwd, ".a11ygate-baseline.json")).catch((error) => {
         if (error.code !== "ENOENT") throw error;
@@ -9118,14 +9199,12 @@ failOn: ${options.failOn}
 ${options.baseline ? "baseline: .a11ygate-baseline.json\n" : ""}`;
     await writeStarter(cwd, ".a11ygate.yml", config2, options.force, stdout);
     await writeStarter(cwd, CI_FILES[options.target], renderCiStarter(options.target, options), options.force, stdout);
+    const rootCreated = options.target === "gitlab" ? await createGitlabRoot(cwd, stdout) : true;
     if (options.pilot) {
       await writeStarter(cwd, "a11ygate-pilot/success-criteria.yml", pilotSuccessCriteria(options.target), options.force, stdout);
       await writeStarter(cwd, "a11ygate-pilot/KICKOFF.md", PILOT_KICKOFF, options.force, stdout);
     }
-    if (options.target === "gitlab") stdout(`Add this entry to your .gitlab-ci.yml include list:
-include:
-  - local: '${CI_FILES.gitlab}'
-`);
+    if (options.target === "gitlab" && rootCreated) stdout("Open a test merge request and check that its pipeline runs the A11yGate job.\n");
     if (options.target === "azure-devops") stdout(`Register ${CI_FILES["azure-devops"]} in Azure Pipelines. For Azure Repos Git, configure a build validation policy on the target branch.
 `);
     if (options.pilot) stdout(pilotNextSteps(options.target, options.url, options.crawl, options.failOn));
@@ -9133,6 +9212,10 @@ include:
     if (options.target === "jenkins") stdout("Configure the 'a11ygate' shared library and provision Node 20+, the source CLI at packages/cli/dist/cli.mjs, and Playwright Chromium on the agent. See docs/integrations/jenkins.md.\n");
     stdout(`${AUTOMATED_TESTING_DISCLAIMER}
 `);
+    if (!rootCreated) {
+      stderr(gitlabRootLeftUnchanged());
+      return 2;
+    }
     return 0;
   } catch (error) {
     stderr(`Could not initialize A11yGate: ${error instanceof Error ? error.message : String(error)}
