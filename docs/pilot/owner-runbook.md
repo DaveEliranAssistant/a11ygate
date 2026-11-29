@@ -22,6 +22,7 @@ Pilot requests and the public offer (A11Y-R64):
 
 - [ ] Decide where pilot requests go: set `A11YGATE_PILOT_REQUEST_URL` to an `https:` URL or a `mailto:` address, or leave it unset to collect requests through the landing page form and read the waitlist database with the command below.
 - [ ] Approve turning `A11YGATE_PRICING_ENABLED` on in production (this also shows the pilot offer on the home page).
+- [ ] List pilot requests using the production database connection string as `DATABASE_URL` and run `npm run --silent pilot-requests -- --i-am-the-owner` as described under [List pilot requests (Eliran only)](#list-pilot-requests-eliran-only).
 
 CI starters (A11Y-R65): no separate decision.
 
@@ -41,6 +42,7 @@ Prospect scans (A11Y-R67):
 Outreach and samples (A11Y-R77–R79):
 
 - [ ] Review and approve the Hebrew wording before use.
+- [ ] Handle every external send yourself, by hand.
 - [ ] Send every outreach message, kit, or sample yourself.
 
 Demo kit (A11Y-R68): no owner decision.
@@ -51,10 +53,13 @@ Pilot results and quote (A11Y-R69):
 - [ ] Invoice issuer details (legal name, address, tax ID) added to the quote or the invoice.
 - [ ] Send any quote to a customer yourself. The CLI only writes a draft.
 
-npm package:
+Pilot bundle and npm release:
 
-- [ ] Decide whether to publish 0.2.0 to `next` or `latest`. The current release plan targets `next`, and npm `latest` is 0.1.0.
-- [ ] Sign off on a new §6 gate for the release candidate and run `npm login` before publishing. See the [release readiness refresh](../releases/0.2.0-readiness-refresh-2026-11.md).
+- [ ] Send the commit-stamped tarball, `SHA256SUMS`, and `INSTALL.md` directly to the customer as described under [Kickoff](#3-kickoff).
+- [ ] Handle any GitHub Release attachment yourself.
+- [ ] Decide whether to publish 0.2.0 and choose the npm tag (`next` or `latest`). npm `latest` is 0.1.0.
+- [ ] Run and sign a new §6 gate on the exact commit to publish, then run `npm login` before publishing. See the [release readiness refresh](../releases/0.2.0-readiness-refresh-2026-11.md).
+- [ ] Publish the npm package yourself after completing the release checks above.
 
 ## Flip the switch
 
@@ -63,6 +68,8 @@ npm package:
 1. [ ] **CTA destination first.** Run `npm run go-live:preflight`, then set `A11YGATE_PILOT_REQUEST_URL` to an HTTPS link without credentials or a `mailto:` address. Leave it unset to keep pilot requests on the landing page waitlist form.
 2. [ ] **Pricing flag second.** Run `npm run go-live:preflight`, then set `A11YGATE_PRICING_ENABLED` to `1` to show the home offer and open `/pricing` with the invoice button.
 3. [ ] **Checkout last.** Run `npm run go-live:preflight`, then set `A11YGATE_CHECKOUT_URL` to the HTTPS checkout link without credentials. Leave it unset for invoice-only billing. The quote uses the checkout setting from the shell that runs the CLI.
+
+- [ ] Set the Vercel environment variables and deploy after reviewing the intended state and running preflight for each step above.
 
 To review the four local browser previews, run `npm run test:e2e -- e2e/go-live.spec.ts` and open the screenshots in `go-live-preview/`.
 
