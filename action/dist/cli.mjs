@@ -2265,6 +2265,7 @@ Examples:
 A file larger than 8 MB is refused. The same diff and gate as the web app are used.
 Coverage and manual-evidence flags are included in 0.2.0.
 PASS is not legal advice or certification. Baseline updates never clear the current gate result.
+${AUTOMATED_TESTING_DISCLAIMER}
 `;
 }
 
@@ -6609,7 +6610,9 @@ async function runReportInternal(argv2, io) {
   const stderr = io.stderr ?? ((s) => process.stderr.write(s));
   if (!argv2[0] || argv2[0].startsWith("-") || argv2.includes("--help") || argv2.includes("-h")) {
     (argv2.includes("--help") || argv2.includes("-h") ? io.stdout ?? ((s) => process.stdout.write(s)) : stderr)(
-      "Usage: a11ygate report <scan.json|out-dir> [--baseline <file>] [--out-dir <dir>] [--format junit,sarif,gitlab-codequality] [--fail-on <impact>]\n"
+      `Usage: a11ygate report <scan.json|out-dir> [--baseline <file>] [--out-dir <dir>] [--format junit,sarif,gitlab-codequality] [--fail-on <impact>]
+${AUTOMATED_TESTING_DISCLAIMER}
+`
     );
     return argv2.includes("--help") || argv2.includes("-h") ? 0 : 2;
   }
@@ -11088,7 +11091,11 @@ async function runDoctor(argv2, io = {}) {
   const stdout = io.stdout ?? ((text) => process.stdout.write(text));
   const stderr = io.stderr ?? ((text) => process.stderr.write(text));
   if (argv2.includes("--help") || argv2.includes("-h")) {
-    stdout("Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]\nNode 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.\nDefault exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.\n");
+    stdout(`Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]
+Node 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.
+Default exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.
+${AUTOMATED_TESTING_DISCLAIMER}
+`);
     return 0;
   }
   let strict = false;
