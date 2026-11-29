@@ -24,7 +24,7 @@
 // |                                   | "| URL | 200 |"; finding lines "… on `URL` — …" under "## Findings by …"        | report.md: Start URL, Origin |
 // | scan/…-scan.junit.xml             | property[name=startUrl]@value; testcase@classname; failure line "- URL — …"     | startUrl, ≥1 testcase |
 // | manifest.json                     | $.scope.startUrl, $.scope.origin, $.scope.pages[].url                           | startUrl, origin    |
-// | engines/axe.json                  | $[].url, $[].native.url, $[].findings[].url, $[].findings[].compatibility.url   | $[].url (each item) |
+// | engines/axe.json                  | $[].url, $[].native.url, $[].findings[].url, $[].findings[].compatibility.url   | $[].url, $[].native.url, $[].findings[]*.{url,compatibility.url} |
 // | scan/a11ygate-scan.json           | $.startUrl, $.origin, $.pages[].url, $.pages[].finalUrl, $.findings[].pageUrl,  | startUrl, origin    |
 // |                                   | $.results[].url, $.sharedComponentGroups[].pages[], …examples[].pageUrl;        |                     |
 // |                                   | $.findings[].baselineFingerprint (JSON string, element 0)                       |                     |
@@ -186,7 +186,7 @@ function otherProblems(value: string, where: string, opts: { reference?: readonl
     problems.push(`${where}: ${t.raw}`);
     flagged.push([t.index, t.index + t.raw.length]);
   }
-  for (const ip of numericIpProblems(text)) problems.push(`${where}: IP literal ${ip} (only http://${SAMPLE_HOST} may be scanned)`);
+  for (const ip of numericIpProblems(text, /^\$\.findings\[\d+\]\.wcag\[\d+\]\.en301549$/.test(where))) problems.push(`${where}: IP literal ${ip} (only http://${SAMPLE_HOST} may be scanned)`);
   // URL-parser resolution (A11Y-R82): the whole value (the parser strips tab/newline inside it) and every token.
   const allowed = (v: string) => (opts.allowScanned && isScannedOk(v)) || (opts.reference !== undefined && isReferenceUrl(v, opts.reference));
   // Both the decoded text and the RAW value: decoding JS escapes turns `\/evil.zip/` into a relative path, but a
@@ -285,12 +285,17 @@ const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f.]*(?:%[\w.~-]+
  *  - a bare 32-bit decimal integer >= 2^24 fails in HOST-LIKE context: the whole value, followed by ":digit" or "/",
  *    or preceded by "@", "/" or "\". Counts, durations and timestamps inside running text (e.g. 1795651200 after
  *    "SOURCE_DATE_EPOCH=") are not hosts and pass;
- *  - a 4-part dotted decimal fails before ":digit" / "/word" or after "@" / "/" / "\" (EN 301 549 clauses such as
- *    9.1.4.3 and WCAG numbers such as 1.4.11 in running text pass);
- *  - the only exemption is the CSS sentinel "z-index:2147483647" (INT32_MAX, used by the SAMPLE watermark style);
+ *  - a dotted quad fails anywhere, with the existing exact demo-host mention exception and EN 301 549
+ *    clause lists (four-part numbers starting with 9, introduced by "EN 301 549" or in the scan JSON clause field);
+ *  - two- and three-part forms fail as the whole value when the first part is at least 10, after "address",
+ *    "host" or "IP" (with optional colon or equals), before a port of at least two digits, or after "@", "/" or
+ *    "\". The standalone threshold allows the samples' low-numbered versions and WCAG criteria.
+ *    Axe rule-help, Mozilla and A11yGate version segments and CSS font line heights are exempt from the slash cue.
+ *    Single-digit ratios such as 4.5:1 pass.
+ *  - the decimal integer exemption is the CSS sentinel "z-index:2147483647" (INT32_MAX, used by the SAMPLE watermark);
  *  - unbracketed IPv6 (a "::" form with a hex digit, or 7 colons, e.g. ::ffff:7f00:1) fails anywhere.
  */
-export function numericIpProblems(value: string): string[] {
+export function numericIpProblems(value: string, en301549Field = false): string[] {
   const out: string[] = [];
   const whole = value.trim();
   for (const m of value.matchAll(NUMERIC_CANDIDATE)) {
@@ -303,11 +308,19 @@ export function numericIpProblems(value: string): string[] {
     const hostBefore = /[@/\\]$/.test(before);
     // The one exemption: the CSS sentinel `z-index:2147483647` (INT32_MAX) of the SAMPLE watermark.
     if (tok === '2147483647' && /z-index:\s*$/.test(before)) continue;
+    const clause = ip.parts === 4 && /^9\./.test(tok) && ((en301549Field && whole === tok) ||
+      /\bEN 301 549(?:\s+9(?:\.\d+){3}(?:\s*,|\s+and))*\s+$/.test(before));
+    const slashIsVersionOrLineHeight = hostBefore && before.endsWith('/') && ((/\/rules\/axe\/$/.test(before) && after.startsWith('/')) ||
+      /(?:Mozilla|A11yGate)\/$/.test(before) || /\bfont:[^;{}]*\dpx\/$/.test(before));
+    const shortHost = ip.parts >= 2 && ip.parts <= 3 && ((whole === tok && ip.value >= 10 * 2 ** 24) ||
+      /\b(?:address|host|ip)\s*[:=]?\s*$/i.test(before) || /^:\d{2}/.test(after) ||
+      (hostBefore && !slashIsVersionOrLineHeight));
     const loopback = ip.value >= 0x7f000000 && ip.value <= 0x7fffffff;
     if (
       loopback || /0x/i.test(tok) || (ip.radix && ip.parts > 1) ||
       (ip.parts === 1 && ip.value >= 2 ** 24 && (whole === tok || /^(?::\d|\/)/.test(after) || hostBefore)) ||
-      (ip.parts === 4 && (/^(?::\d|\/\w)/.test(after) || hostBefore))
+      (ip.parts === 4 && (!clause || /^(?::\d|\/\w)/.test(after) || hostBefore)) ||
+      shortHost
     ) out.push(tok);
   }
   for (const m of value.matchAll(IPV6_CANDIDATE)) {
@@ -547,6 +560,9 @@ export function markdownHostProblems(md: string, kind: MarkdownKind): { problems
     } else if (open) fence = open[1];
     else if (/^ {0,3}<(?:script|pre|style|textarea)(?:\s|>|$)/i.test(line)) htmlEnd = /<\/(?:script|pre|style|textarea)>/i.test(line) ? undefined : /<\/(?:script|pre|style|textarea)>/i;
     else if (/^ {0,3}<!--/.test(line)) htmlEnd = /-->/.test(line.replace(/^ {0,3}<!--/, '')) ? undefined : /-->/;
+    else if (/^ {0,3}<\?/.test(line)) htmlEnd = /\?>/.test(line) ? undefined : /\?>/;
+    else if (/^ {0,3}<![A-Z]/i.test(line)) htmlEnd = />/.test(line) ? undefined : />/;
+    else if (/^ {0,3}<!\[CDATA\[/.test(line)) htmlEnd = /\]\]>/.test(line) ? undefined : /\]\]>/;
     else if (/^ {0,3}<(?:[?!]|\/?[a-z][a-z0-9-]*(?:\s|\/?>|$))/i.test(line)) htmlEnd = 'blank';
     else if (prevBlank && /^(?: {4}|\t)/.test(line) && line.trim()) indented = true;
     else {
@@ -634,6 +650,7 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
   } catch (error) {
     return { problems: [`not well-formed XML (${(error as Error).message.split('\n')[0]})`], scanned };
   }
+  const suite = (doc as unknown as { documentElement?: XNode }).documentElement;
   let startUrls = 0;
   let testcases = 0;
   let testcaseElements = 0;
@@ -656,9 +673,12 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
       for (const v of [x.target, x.data, x.name, x.publicId, x.systemId, x.internalSubset]) if (v) problems.push(...otherProblems(v, n.nodeType === 7 ? 'processing instruction' : 'doctype'));
     }
     if (n.nodeType === 1) {
+      const suiteProperty = n.nodeName === 'property' && parent?.nodeName === 'properties' &&
+        suite?.nodeName === 'testsuite' && parent.parentNode === suite;
+      if (n.nodeName === 'property' && !suiteProperty) problems.push('property is not at its location (testsuite > properties > property)');
       for (const a of Array.from(n.attributes ?? [])) {
         const where = `<${n.nodeName} ${a.name}>`;
-        if (n.nodeName === 'property' && parent?.nodeName === 'properties' && a.name === 'value' && n.getAttribute!('name') === 'startUrl') {
+        if (suiteProperty && a.name === 'value' && n.getAttribute!('name') === 'startUrl') {
           startUrls++;
           field('startUrl property', a.value);
         } else if (n.nodeName === 'testcase' && parent?.nodeName === 'testsuite' && a.name === 'classname') {
@@ -670,10 +690,12 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
       const text = n.nodeValue ?? '';
       // Only a TEXT node of the failure carries fields/references (not a comment or CDATA section inside it).
       if (n.nodeType === 3 && parent?.nodeName === 'failure' && parent.parentNode?.nodeName === 'testcase') {
+        // Guidance must end the failure body, including sibling comments and CDATA.
+        const isLastChild = Array.from(parent.childNodes).at(-1) === n;
         const lines = text.split('\n');
         lines.forEach((line, i) => {
           const page = line.match(/^- (\S+) — (.*)$/);
-          const guidance = i === lines.length - 1 ? line.match(/^ {2}guidance: (\S+)$/) : null;
+          const guidance = isLastChild && i === lines.length - 1 ? line.match(/^ {2}guidance: (\S+)$/) : null;
           if (page) {
             field('failure page', page[1]);
             problems.push(...otherProblems(page[2]!, 'failure line'));
@@ -690,7 +712,6 @@ export function junitHostProblems(xml: string): { problems: string[]; scanned: s
   if (startUrls !== 1) problems.push(`expected 1 startUrl property field, found ${startUrls}`);
   if (testcases === 0) problems.push('no testcase classname field found');
   if (testcases !== testcaseElements) problems.push(`expected a classname field on each of ${testcaseElements} testcases, found ${testcases}`);
-  const suite = (doc as unknown as { documentElement?: XNode }).documentElement;
   const declared = suite?.getAttribute?.('tests');
   if (suite?.nodeName !== 'testsuite' || declared === null || Number(declared) !== testcaseElements) problems.push(`testsuite tests=${JSON.stringify(declared)} does not match ${testcaseElements} testcases`);
   return { problems: uniq(problems), scanned };
@@ -742,7 +763,7 @@ const JSON_SPECS: Record<Exclude<JsonKind, 'generic'>, JsonSpec> = {
       '$[].findings[].helpUrl': ['dequeuniversity.com'], '$[].findings[].compatibility.helpUrl': ['dequeuniversity.com'],
       '$[].native.testEnvironment.userAgent': UA,
     },
-    required: ['$[].url', '$[].native.url', '$[].findings[]*.url'],
+    required: ['$[].url', '$[].native.url', '$[].findings[]*.url', '$[].findings[]*.compatibility.url'],
   },
   scan: {
     scanned: {

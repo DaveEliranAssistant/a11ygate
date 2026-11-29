@@ -742,3 +742,74 @@ describe('sample pack host check, A11Y-R82 rerun', () => {
     expect(fileHostProblems('report.html', planted).some((p) => p.includes('doctype') && p.includes('evil.example'))).toBe(true);
   }, 60_000);
 });
+
+describe('Codex judge 2 regressions', () => {
+  // Dotted quads fail anywhere except demo-host mentions and EN 301 549 clause values (in labeled text or
+  // the scan JSON clause field). Short forms fail as whole values with first part >= 10, after address/host/IP
+  // (optional colon or equals), before a port with at least two digits, or after @, slash or backslash.
+  // Axe rule-help, Mozilla and A11yGate versions and CSS font line heights are exempt from the slash cue.
+  it('rejects dotted IPv4 in sample prose and other non-scanned values', async () => {
+    const html = await readFile(path.join(dir, 'report.html'), 'utf8');
+    for (const ip of ['192.168.1.1', '10.1', '10.1.2']) {
+      const prose = `Remote address ${ip}`;
+      const problem = `IP literal ${ip} (`;
+      for (const markup of [`<p>${prose}</p>`, `<p data-note="${prose}">Note</p>`, `<!-- ${prose} -->`]) {
+        const planted = html.replace('<footer>', `<footer>${markup}`);
+        expect(planted).not.toBe(html);
+        expect(fileHostProblems('report.html', planted).some((p) => p.includes(problem)), markup).toBe(true);
+      }
+      expect(jsonHostProblems({ note: prose }).some((p) => p.includes(problem))).toBe(true);
+      expect(markdownFragmentProblems(prose).some((p) => p.includes(problem))).toBe(true);
+      expect(fileHostProblems('scan/a11ygate-scan.junit.xml', `<testsuite><!-- ${prose} --></testsuite>`).some((p) => p.includes(problem))).toBe(true);
+      expect(textHostProblems(prose).some((p) => p.includes(problem))).toBe(true);
+    }
+    expect(numericIpProblems('Remote endpoint 192.168.1.1')).toEqual(['192.168.1.1']);
+    expect(numericIpProblems('axe-core 4.14 and 4.10.2')).toEqual([]);
+  });
+
+  // The axe normalizer always preserves the original Finding, whose url comes from the axe result.
+  it('requires compatibility.url on each committed axe finding', async () => {
+    const name = 'engines/axe.json';
+    const entry = (await packEntries()).find((e) => e.path === name)!;
+    const axe = JSON.parse(text(entry));
+    const i = axe.findIndex((result: { findings: unknown[] }) => result.findings.length > 0);
+    expect(axe[i].findings[0].compatibility.url).toMatch(/^http:/);
+    delete axe[i].findings[0].compatibility.url;
+    expect(fileHostProblems(name, JSON.stringify(axe))).toContain(`${name} $[${i}].findings[0].compatibility.url: missing scanned field`);
+  });
+
+  it('rejects guidance inside Markdown CDATA and other delimiter-ended HTML blocks', async () => {
+    const name = 'scan/a11ygate-scan.md';
+    const md = text((await packEntries()).find((e) => e.path === name)!);
+    for (const [open, close] of [
+      ['<![CDATA[', ']]>'], ['<?sample', '?>'], ['<!SAMPLE', '>'],
+      ['<!--', '-->'], ['<script>', '</script>'], ['<pre>', '</pre>'],
+      ['<style>', '</style>'], ['<textarea>', '</textarea>'],
+    ]) {
+      const planted = md.replace(/(^## Findings by WCAG criterion[\s\S]*?)(?=^## Scope and boundaries)/m, `${open}\n\n$1${close}\n\n`);
+      expect(planted).not.toBe(md);
+      expect(fileHostProblems(name, planted).some((p) => p.includes('code/HTML block line') && p.includes('dequeuniversity.com')), open).toBe(true);
+    }
+  });
+
+  it('rejects a JUnit startUrl property moved inside system-out', async () => {
+    const name = 'scan/a11ygate-scan.junit.xml';
+    const junit = text((await packEntries()).find((e) => e.path === name)!);
+    const property = junit.match(/^    <property name="startUrl"[^\n]+\n/m)![0];
+    const planted = junit.replace(property, '').replace('</testsuite>', `<system-out><properties>${property}</properties></system-out></testsuite>`);
+    expect(fileHostProblems(name, planted)).toEqual(expect.arrayContaining([
+      `${name}: property is not at its location (testsuite > properties > property)`,
+      `${name}: expected 1 startUrl property field, found 0`,
+    ]));
+  });
+
+  it('rejects JUnit guidance followed by a comment and more failure content', async () => {
+    const name = 'scan/a11ygate-scan.junit.xml';
+    const junit = text((await packEntries()).find((e) => e.path === name)!);
+    for (const tail of ['<!-- note -->\nMore failure text', '<!-- note -->', '<![CDATA[More failure text]]>']) {
+      const planted = junit.replace('</failure>', `${tail}</failure>`);
+      expect(planted).not.toBe(junit);
+      expect(fileHostProblems(name, planted).some((p) => p.includes('<failure> text') && p.includes('dequeuniversity.com')), tail).toBe(true);
+    }
+  });
+});
