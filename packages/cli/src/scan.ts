@@ -956,7 +956,7 @@ async function runReportInternal(argv: readonly string[], io: ScanIo): Promise<n
   const stderr = io.stderr ?? ((s: string) => process.stderr.write(s));
   if (!argv[0] || argv[0].startsWith('-') || argv.includes('--help') || argv.includes('-h')) {
     ((argv.includes('--help') || argv.includes('-h')) ? io.stdout ?? ((s: string) => process.stdout.write(s)) : stderr)(
-      'Usage: a11ygate report <scan.json|out-dir> [--baseline <file>] [--out-dir <dir>] [--format junit,sarif,gitlab-codequality] [--fail-on <impact>]\n');
+      `Usage: a11ygate report <scan.json|out-dir> [--baseline <file>] [--out-dir <dir>] [--format junit,sarif,gitlab-codequality] [--fail-on <impact>]\n${AUTOMATED_TESTING_DISCLAIMER}\n`);
     return (argv.includes('--help') || argv.includes('-h')) ? 0 : 2;
   }
   const parsed = parseScanArgs(['https://saved-report.invalid', ...argv.slice(1)]);

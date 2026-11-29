@@ -1,3 +1,5 @@
+import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
+
 export function helpText(): string {
   return `a11ygate — accessibility regression gate for axe-core JSON
 
@@ -58,5 +60,6 @@ Examples:
 A file larger than 8 MB is refused. The same diff and gate as the web app are used.
 Coverage and manual-evidence flags are included in 0.2.0.
 PASS is not legal advice or certification. Baseline updates never clear the current gate result.
+${AUTOMATED_TESTING_DISCLAIMER}
 `;
 }
