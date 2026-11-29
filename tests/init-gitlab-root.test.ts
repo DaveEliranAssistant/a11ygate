@@ -134,6 +134,9 @@ describe('init --target gitlab never writes an existing root .gitlab-ci.yml (A11
       expect(err).toMatch(/include alone is not enough/);
       expect(err).toContain('If it already has workflow: rules, add only the merge_request_event rule to that list, after your own when: never exclusion rules and before any catch-all rule');
       expect(err).not.toMatch(/first entry/);
+      // A top-level workflow: without rules: must get rules: under it, not a second workflow: key.
+      expect(err).toContain('If the file has no top-level workflow: key, paste the workflow: block as is.');
+      expect(err).toContain('If it has a top-level workflow: without rules: (for example only name:), do not paste a second workflow: key; add the rules: list from the snippet under your existing workflow:, keeping its other keys.');
       expect(out).not.toContain(`Wrote ${ROOT}`);
       expect(out).not.toContain('Open a test merge request');
       // The other starter files are still written.
@@ -307,6 +310,9 @@ function gitlabDocProblems(text: string): string[] {
   // GitLab uses the first matching workflow rule: in an existing list the MR rule must follow the customer's exclusions.
   const placement = text.replace(/\s+/g, ' ');
   if (!/after your own `when: never` exclusion rules and before any catch-all rule/.test(placement)) problems.push('does not say to add the MR rule after existing when: never exclusions');
+  // A root that already has a top-level `workflow:` without `rules:` must not get a second `workflow:` key.
+  if (!/no top-level `workflow:` key, paste the `workflow:` block as is/.test(placement)) problems.push('does not limit pasting the workflow: block to files without a top-level workflow:');
+  if (!/top-level `workflow:` without `rules:`[^.]*, do not paste a second `workflow:` key; add the `rules:` list from the snippet under your existing `workflow:`, keeping its other keys/.test(placement)) problems.push('does not say to add rules: under an existing workflow: without rules:');
   if (/merge_request_event`? rule (the |as the )?first entry|first entry of your `?workflow/i.test(placement)) problems.push('tells users to put the MR rule first in existing workflow rules');
   return problems;
 }
@@ -337,9 +343,26 @@ describe('GitLab docs describe the root merge request rule (A11Y-R72)', () => {
       ['old updated message', `${good}\nIt prints \`Updated .gitlab-ci.yml: ...\`.`],
       ['no exit 2 note', good.replaceAll('exits with code 2', 'exits')],
       ['MR rule first in existing rules', good.replace(/add only the\s+`merge_request_event` rule to that list, after your\s+own `when: never` exclusion rules and before any catch-all rule/, 'make the `merge_request_event` rule the first entry of your `workflow: rules`')],
+      ['paste as is only, no case-2 note', good.replace(/ If it has a top-level\s+`workflow:` without `rules:` \(for example only `name:`\), do not paste a second\s+`workflow:` key; add the `rules:` list from the snippet under your existing\s+`workflow:`, keeping its other keys\./, '')],
+      ['old paste wording', good.replace(/no\s+top-level `workflow:` key, paste/, 'no\n`workflow: rules`, paste')],
       ['no placement note', good.replace(/after your\s+own `when: never` exclusion rules and before any catch-all rule/, 'anywhere')],
     ];
     for (const [name, text] of planted) expect(gitlabDocProblems(text), name).not.toEqual([]);
+  });
+
+  it('the case-2 instruction is sound: rules: under an existing workflow: loads, a naive paste is a duplicate key', () => {
+    const customer = 'workflow:\n  name: Customer pipeline\n\nunit:\n  script: npm test\n';
+    const snippetRules = GITLAB_ROOT_SNIPPET.slice(GITLAB_ROOT_SNIPPET.indexOf('  rules:\n'));
+    const include = GITLAB_ROOT_SNIPPET.slice(0, GITLAB_ROOT_SNIPPET.indexOf('\nworkflow:'));
+    // Follow the instruction: add the snippet's rules: list under the existing workflow: mapping, plus the include.
+    const followed = `${include}\n${customer.replace('workflow:\n  name: Customer pipeline\n', `workflow:\n  name: Customer pipeline\n${snippetRules}`)}`;
+    const root = load(followed) as Root & { workflow: { name?: string } };
+    expect(root.workflow.name).toBe('Customer pipeline');
+    expect(ownMrRule(root)).toBe(true);
+    expect(root.include).toEqual([{ local: '.gitlab-ci.a11ygate.yml' }]);
+    expect(root).toHaveProperty('unit');
+    // Pasting the whole snippet creates a second workflow: key, which YAML rejects.
+    expect(() => load(`${customer}\n${GITLAB_ROOT_SNIPPET}`)).toThrow(/duplicated mapping key/);
   });
 
   it('the init guide and quickstart show exactly what init writes', async () => {

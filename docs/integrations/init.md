@@ -136,7 +136,10 @@ code 2.) Otherwise it still writes the
 other starter files as usual (including `--pilot` files), then prints the snippet
 above to stderr and exits with code 2. Paste the snippet into your root file
 yourself: add the `local` entry to your `include:` list. If the file has no
-`workflow: rules`, paste the `workflow:` block as is. If it already has
+top-level `workflow:` key, paste the `workflow:` block as is. If it has a top-level
+`workflow:` without `rules:` (for example only `name:`), do not paste a second
+`workflow:` key; add the `rules:` list from the snippet under your existing
+`workflow:`, keeping its other keys. If it already has
 `workflow: rules`, add only the `merge_request_event` rule to that list, after your
 own `when: never` exclusion rules and before any catch-all rule (GitLab uses the
 first matching rule, so a rule placed first would bypass your exclusions). You do not need to re-run
