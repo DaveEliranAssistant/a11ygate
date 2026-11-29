@@ -26,7 +26,8 @@
     "prebuild": "npm run licenses:check",
     "pretest": "npm run licenses:check",
     "bench": "node scripts/bench-chromium.mjs",
-    "go-live:preflight": "node scripts/go-live-preflight.mjs"
+    "go-live:preflight": "node scripts/go-live-preflight.mjs",
+    "samples": "node scripts/build-samples.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
@@ -42,6 +43,7 @@
     "@types/pg": "^8.15.5",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@xmldom/xmldom": "^0.9.12",
     "accessibility-checker-engine": "^4.0.35",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
@@ -52,6 +54,7 @@
     "html_codesniffer": "^2.5.1",
     "js-yaml": "^4.3.2",
     "lighthouse": "^12.8.2",
+    "parse5": "^8.1.1",
     "pdfjs-dist": "^5.6.205",
     "puppeteer-core": "^24.43.1",
     "typescript": "^6.0.3",
