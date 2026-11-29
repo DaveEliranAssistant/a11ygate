@@ -42,3 +42,14 @@ describe('CLI --help disclaimer (AC-30)', () => {
     expect(stdout).toContain(AUTOMATED_TESTING_DISCLAIMER);
   });
 });
+
+it('lists both authorization flags together in each prospect usage line', async () => {
+  let stdout = '';
+  const code = await run(['prospect', '--help'], { stdout: chunk => { stdout += chunk; } });
+  expect(code).toBe(0);
+  const usage = stdout.split('\n').filter(line => /^(Usage: |\s+)a11ygate prospect /.test(line));
+  expect(usage).toHaveLength(2);
+  for (const line of usage) {
+    expect(line).toContain('[--authorized-by <name> --authorization-note <text>]');
+  }
+});

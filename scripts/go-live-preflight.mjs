@@ -41,7 +41,7 @@ if (errors.length) {
     'Home form': enabled && !pilotUrl ? 'Pilot request form' : 'Waitlist',
     '/pricing button': !enabled ? '404 (pricing disabled)' : checkoutDestination
       ? `Subscribe — ${price}/year → ${checkoutDestination}`
-      : `Request an invoice → ${destination}`,
+      : `invoice on request → ${destination}`,
     '/pricing pilot CTA': enabled ? destination : 'hidden',
     'Quote payment line': checkoutDestination ? `Checkout link → ${checkoutDestination}` : 'invoice on request',
   });

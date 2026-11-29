@@ -56,7 +56,7 @@ for (const { name, enabled, pilotUrl, checkout } of states) {
         await expect(main.getByText(`${price}/year (${pricing.currency})`, { exact: true })).toBeVisible();
         await expect(main.getByText(AUTOMATED_TESTING_DISCLAIMER, { exact: true })).toBeVisible();
         await expect(main.getByRole('link', { name: 'Request a pilot', exact: true })).toHaveAttribute('href', pilotTarget);
-        const payment = checkout ? `Subscribe — ${price}/year` : 'Request an invoice';
+        const payment = checkout ? `Subscribe — ${price}/year` : 'invoice on request';
         await expect(main.getByRole('link', { name: payment, exact: true })).toHaveAttribute('href', checkout || pilotTarget);
       }
       await expectNoSeriousViolations(page, `${name} pricing`);

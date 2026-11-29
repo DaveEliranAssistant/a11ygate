@@ -11,8 +11,8 @@ import { assertSafeOutputs, privateOutputDir } from './output-paths';
 import { printProspectPdf, writeBinaryAtomic } from './report-pdf';
 import { runScan, type ScanIo } from './scan';
 
-const HELP = `Usage: a11ygate prospect <url|scan-dir> [--max-pages <1-20>] [--company <name>] [--out-dir <dir>] [--offer]
-       a11ygate prospect --from <scan-dir|scan.json> [--company <name>] [--out-dir <dir>] [--offer]
+const HELP = `Usage: a11ygate prospect <url|scan-dir> [--max-pages <1-20>] [--company <name>] [--out-dir <dir>] [--offer] [--authorized-by <name> --authorization-note <text>]
+       a11ygate prospect --from <scan-dir|scan.json> [--company <name>] [--out-dir <dir>] [--offer] [--authorized-by <name> --authorization-note <text>]
 
 Write a prospect summary (HTML and PDF) and manifest to prospect-out by default.
 URL mode scans one page by default. Sites outside the own-host allowlist require
