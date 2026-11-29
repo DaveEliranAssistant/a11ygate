@@ -8,6 +8,9 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
+- Disable font ligatures in customer-facing PDFs to keep copied text intact.
+
+- **AC-30:** `a11ygate --help` / `-h` (also used by `a11ygate ci --help`), `a11ygate doctor --help` / `-h` and `a11ygate report --help` now print the exact line "Automated testing only. Not a WCAG audit, certification or legal advice." Every other command's `--help` already did; a test now checks all of them.
 - **A11Y-R78:** `a11ygate outreach kit` renders private prospect drafts, an HTML/PDF one-pager and sample results offline. `a11ygate prospect --outreach-data` opts into saving scan data with its approval manifest for kit generation.
 
 ### GitLab merge request rule (A11Y-R72)

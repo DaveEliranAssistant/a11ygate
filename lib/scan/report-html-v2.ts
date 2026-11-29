@@ -346,7 +346,7 @@ section>section{border-top:1px solid var(--border);margin-top:1rem}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media print{
 :root{${cssVars('light')}}
-body{max-width:none;padding:0;font-size:11pt;color:#000;background:#fff}
+body{max-width:none;padding:0;font-size:11pt;font-variant-ligatures:none;color:#000;background:#fff}
 nav{display:none}
 a{color:#000;text-decoration:underline}
 #how-to-fix a[href^="http"]::after{content:" (" attr(href) ")";font-size:9pt;word-break:break-all}

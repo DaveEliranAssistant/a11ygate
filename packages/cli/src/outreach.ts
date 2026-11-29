@@ -125,7 +125,7 @@ body{font:1rem/1.5 system-ui,sans-serif;color:#18232e;max-width:48rem;margin:2re
 h1,h2{line-height:1.2} h2{margin-top:1.4em}
 pre{background:#f1f4f7;padding:1rem;white-space:pre-wrap;tab-size:2}
 footer{margin-top:2rem;border-top:1px solid #acb8c3;padding-top:.6rem}
-@media print{body{font-size:10.5pt;margin:0;padding:0}pre{font-size:8pt}h2{break-after:avoid}}
+@media print{body{font-size:10.5pt;font-variant-ligatures:none;margin:0;padding:0}pre{font-size:8pt}h2{break-after:avoid}}
 </style>
 </head>
 <body>

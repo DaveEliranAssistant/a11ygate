@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { doctorChecks, formatDoctor, runDoctor, type DoctorIo } from '@/packages/cli/src/doctor';
+import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { blockNetwork } from './network-guard';
 let guard: ReturnType<typeof blockNetwork>;
 beforeEach(() => { guard = blockNetwork(); });
@@ -113,6 +114,9 @@ describe('doctor preflight (no browser or network)', () => {
     for (const args of [['--engines'], ['--engines=wrong'], ['--engines=toString'], ['--engines=__proto__'], ['--model-fixes=on=off'], ['--model-fixes=maybe'], ['--wat']])
       expect(await runDoctor(args, io)).toBe(2);
     expect(await runDoctor(['--help'], io)).toBe(0);
+    expect(io.stdout).toHaveBeenLastCalledWith(expect.stringContaining(AUTOMATED_TESTING_DISCLAIMER));
+    expect(await runDoctor(['-h'], io)).toBe(0);
+    expect(io.stdout).toHaveBeenLastCalledWith(expect.stringContaining(AUTOMATED_TESTING_DISCLAIMER));
     expect(await runDoctor(['--engines=axe,ibm', '--model-fixes=off'], io)).toBe(0);
   });
 });

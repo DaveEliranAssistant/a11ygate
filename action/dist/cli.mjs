@@ -2265,6 +2265,7 @@ Examples:
 A file larger than 8 MB is refused. The same diff and gate as the web app are used.
 Coverage and manual-evidence flags are included in 0.2.0.
 PASS is not legal advice or certification. Baseline updates never clear the current gate result.
+${AUTOMATED_TESTING_DISCLAIMER}
 `;
 }
 
@@ -5013,7 +5014,7 @@ section>section{border-top:1px solid var(--border);margin-top:1rem}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media print{
 :root{${cssVars("light")}}
-body{max-width:none;padding:0;font-size:11pt;color:#000;background:#fff}
+body{max-width:none;padding:0;font-size:11pt;font-variant-ligatures:none;color:#000;background:#fff}
 nav{display:none}
 a{color:#000;text-decoration:underline}
 #how-to-fix a[href^="http"]::after{content:" (" attr(href) ")";font-size:9pt;word-break:break-all}
@@ -6609,7 +6610,9 @@ async function runReportInternal(argv2, io) {
   const stderr = io.stderr ?? ((s) => process.stderr.write(s));
   if (!argv2[0] || argv2[0].startsWith("-") || argv2.includes("--help") || argv2.includes("-h")) {
     (argv2.includes("--help") || argv2.includes("-h") ? io.stdout ?? ((s) => process.stdout.write(s)) : stderr)(
-      "Usage: a11ygate report <scan.json|out-dir> [--baseline <file>] [--out-dir <dir>] [--format junit,sarif,gitlab-codequality] [--fail-on <impact>]\n"
+      `Usage: a11ygate report <scan.json|out-dir> [--baseline <file>] [--out-dir <dir>] [--format junit,sarif,gitlab-codequality] [--fail-on <impact>]
+${AUTOMATED_TESTING_DISCLAIMER}
+`
     );
     return argv2.includes("--help") || argv2.includes("-h") ? 0 : 2;
   }
@@ -6895,7 +6898,7 @@ ${toc}
 function pdfFooterTemplate(lang = DEFAULT_REPORT_LANG) {
   const t = htmlTranslator(lang);
   const page = t.t("pdf.footer.page", { page: '<span class="pageNumber"></span>', total: '<span class="totalPages"></span>' });
-  return `<div style="font:8pt system-ui,sans-serif;color:#000;width:100%;margin:0 14mm;display:flex;justify-content:space-between;gap:6mm"${t.dir === "rtl" ? ' dir="rtl"' : ""}><span${verbatimAttrs2(t)}>${esc3(AUTOMATED_TESTING_DISCLAIMER)}</span><span>${page}</span></div>`;
+  return `<div style="font:8pt system-ui,sans-serif;font-variant-ligatures:none;color:#000;width:100%;margin:0 14mm;display:flex;justify-content:space-between;gap:6mm"${t.dir === "rtl" ? ' dir="rtl"' : ""}><span${verbatimAttrs2(t)}>${esc3(AUTOMATED_TESTING_DISCLAIMER)}</span><span>${page}</span></div>`;
 }
 var PDF_HEADER_TEMPLATE = "<span></span>";
 
@@ -9709,7 +9712,7 @@ body{font:1rem/1.5 system-ui,sans-serif;color:#18232e;max-width:48rem;margin:2re
 h1,h2{line-height:1.2} h2{margin-top:1.4em}
 pre{background:#f1f4f7;padding:1rem;white-space:pre-wrap;tab-size:2}
 footer{margin-top:2rem;border-top:1px solid #acb8c3;padding-top:.6rem}
-@media print{body{font-size:10.5pt;margin:0;padding:0}pre{font-size:8pt}h2{break-after:avoid}}
+@media print{body{font-size:10.5pt;font-variant-ligatures:none;margin:0;padding:0}pre{font-size:8pt}h2{break-after:avoid}}
 </style>
 </head>
 <body>
@@ -11088,7 +11091,11 @@ async function runDoctor(argv2, io = {}) {
   const stdout = io.stdout ?? ((text) => process.stdout.write(text));
   const stderr = io.stderr ?? ((text) => process.stderr.write(text));
   if (argv2.includes("--help") || argv2.includes("-h")) {
-    stdout("Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]\nNode 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.\nDefault exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.\n");
+    stdout(`Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]
+Node 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.
+Default exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.
+${AUTOMATED_TESTING_DISCLAIMER}
+`);
     return 0;
   }
   let strict = false;
