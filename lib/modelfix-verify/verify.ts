@@ -30,6 +30,8 @@ export type IsolatedVerifierOptions = {
   renderDir?: string;
   /** Optional local build step, run in the worktree before each scan. No default build command is run. */
   build?: (worktree: string) => Promise<void>;
+  /** Existing directory under which the disposable worktree is created (default: the OS temp directory). */
+  tmpRoot?: string;
 };
 
 type Prepared = { candidate: VerifyCandidate; route: string; selector: string };
@@ -99,7 +101,7 @@ async function run(candidates: readonly VerifyCandidate[], options: IsolatedVeri
     }
   }
 
-  const worktree = await createWorktree(options.repoRoot, commit);
+  const worktree = await createWorktree(options.repoRoot, commit, options.tmpRoot);
   try {
     const root = await realpath(worktree.tree);
     const resolve = (file: string) => {

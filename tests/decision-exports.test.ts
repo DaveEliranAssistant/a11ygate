@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { validateXML } from 'xmllint-wasm';
 import { toJunit, parseJenkinsJunit } from '@/lib/export-junit';
 import { toSarif } from '@/lib/export-sarif';
@@ -99,6 +99,7 @@ it('keeps all three exports byte identical to the no-decisions goldens', () => {
 });
 
 it('writes the GitLab sidecar through report --baseline', async () => {
+  vi.setSystemTime(now);
   const cwd = await mkdtemp(path.join(tmpdir(), 'a11ygate-decisions-'));
   try {
     await writeFile(path.join(cwd, 'scan.json'), JSON.stringify(fixture()));
@@ -106,5 +107,8 @@ it('writes the GitLab sidecar through report --baseline', async () => {
     expect(await run(['report', 'scan.json', '--baseline', 'baseline.json', '--out-dir', 'out', '--format', 'junit,sarif,gitlab-codequality'], { cwd, now: () => now, stdout: () => {}, stderr: () => {} })).toBe(1);
     expect(JSON.parse(await readFile(path.join(cwd, 'out/codequality-decided.json'), 'utf8')).findings).toHaveLength(4);
     expect(JSON.parse(await readFile(path.join(cwd, 'out/a11ygate-scan.gitlab-codequality.json'), 'utf8'))).toHaveLength(2);
-  } finally { await rm(cwd, { recursive: true, force: true }); }
+  } finally {
+    vi.useRealTimers();
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
