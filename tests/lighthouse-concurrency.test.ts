@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { chromium } from 'playwright';
+import { chromiumAvailable } from './chromium-available';
 import { describe, expect, it } from 'vitest';
 import { serializeLighthouse } from '@/lib/scan/engines/lighthouse-lock';
 import { runScan } from '@/packages/cli/src/scan';
@@ -22,7 +21,7 @@ it('serializes snapshots in order and releases the mutex after rejection', async
   expect(order).toEqual(['first', 'second']);
 });
 
-describe.skipIf(!existsSync(chromium.executablePath()))('Lighthouse concurrent local crawl', () => {
+describe.skipIf(!chromiumAvailable(import.meta.url))('Lighthouse concurrent local crawl', () => {
   it('matches concurrency 1 on ten pages with zero errors at concurrency 4 three times', async () => {
     const guard = guardLocalhostNetwork();
     const { server, origin } = await startFixture(10);

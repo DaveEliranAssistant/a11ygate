@@ -1,3 +1,4 @@
+import { chromiumAvailable } from './chromium-available';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type RequestListener, type Server } from 'node:http';
@@ -6,7 +7,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { runBaseline } from '@/packages/cli/src/baseline';
@@ -235,7 +235,7 @@ describe('integrations/bitbucket/a11ygate-scan.sh with the CLI in-process (no dr
   }, 60_000);
 });
 
-const hasChromium = (() => { try { return existsSync(chromium.executablePath()); } catch { return false; } })();
+const hasChromium = chromiumAvailable(import.meta.url);
 
 describe.skipIf(!hasChromium)('integrations/bitbucket/a11ygate-scan.sh against the loopback fixture (real CLI and Chromium)', () => {
   it('fails on serious, passes with none and with a baseline, and leaves JUnit, SARIF, reports and evidence', async () => {

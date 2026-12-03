@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs';
+import { chromiumAvailable } from './chromium-available';
+import { chromium } from 'playwright';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { chromium } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import pricing from '@/config/pricing.json';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
@@ -65,7 +65,7 @@ it('(c) uses exact hostnames and rejects embedded credentials', () => {
   }
 });
 
-describe.skipIf(!existsSync(chromium.executablePath()))('prospect reports with local Chromium', () => {
+describe.skipIf(!chromiumAvailable(import.meta.url))('prospect reports with local Chromium', () => {
   it('(a) scans the local site and makes both reports with scope, top issues and a disclaimer on every PDF page', async () => {
     const network = guardLocalhostNetwork();
     const hits: string[] = [];
