@@ -75,7 +75,7 @@ What each CI integration was and was not run on is stated row by row in the [CI 
 
 - `modelFixes: "true"` (quoted) is reported as a wrong type with a hint to remove the quotes; consent behaviour is unchanged (A11Y-R31). The other A11Y-R31 gap, `scan` not reading `url`, `crawl` and other keys from the file, was closed by A11Y-R33.
 - The projects file of `ci --projects` is not yet covered by the malformed-input property tests. Warnings from `evidence`, `doctor`, `init` and `trend` ignore `--debug`. YAML syntax errors without a key name only give the line (A11Y-R61, A11Y-R56).
-- `--debug` is accepted by every command but is not listed in `--help` output (found while writing the A11Y-R62 command check).
+- `--debug` (or `A11YGATE_DEBUG=1`) is listed only in the top-level `a11ygate --help` (under global options) and in `a11ygate doctor --help`; the other command `--help` texts do not repeat it, although every command accepts it (A11Y-R62, A11Y-R87).
 
 ## Performance and benchmarks
 

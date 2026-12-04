@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -112,9 +112,7 @@ const help = (args: string[]): string => {
  * Flags that exist but are not listed in any --help text. Each entry names the source that
  * implements it; the test checks that the source still contains the flag.
  */
-const UNLISTED_FLAGS: Record<string, string> = {
-  '--debug': 'packages/cli/src/fatal.ts',
-};
+const UNLISTED_FLAGS: Record<string, string> = {};
 
 /** Flags that a design draft proposes and labels as not existing; the doc must keep that label. */
 const PROPOSED_FLAGS: Record<string, string> = {
@@ -151,7 +149,11 @@ describe('docs command check (A11Y-R62)', () => {
     }
     return helpCache.get(command) as string;
   };
-  const allHelp = () => [topHelp, ...[...commands].map(helpFor)].join('\n');
+  let allHelp: string;
+  beforeAll(() => {
+    // Collect the CLI help once for both flag checks. This launches one Node process per help invocation.
+    allHelp = [topHelp, ...[...commands].map(helpFor)].join('\n');
+  }, 60_000);
 
   it('the built CLI lists its commands', () => {
     expect(builtIn, 'run npm run cli:build first').toBe(true);
@@ -166,7 +168,7 @@ describe('docs command check (A11Y-R62)', () => {
       const text = await read(doc);
       expect(text, flag).toContain('**proposed configuration surface**, not existing supported flags');
       expect(text.indexOf(flag), flag).toBeGreaterThan(text.indexOf('proposed configuration surface'));
-      expect(allHelp(), flag).not.toContain(flag);
+      expect(allHelp, flag).not.toContain(flag);
     }
   });
 
@@ -203,12 +205,11 @@ describe('docs command check (A11Y-R62)', () => {
         }
       }
       // Bare flags in inline code (for example `--incremental`) must exist somewhere in the CLI help.
-      const all = allHelp();
       for (const span of [...text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)].map((m) => m[1] as string)) {
         if (/a11ygate/.test(span) || /^(npm|npx|git|node|gitlab-ci-local|circleci|docker|brew|playwright)\b/.test(span.trim())) continue;
         for (const flag of span.match(FLAG_RE) ?? []) {
           if (UNLISTED_FLAGS[flag] || OTHER_TOOL_FLAGS.has(flag) || PROPOSED_FLAGS[flag] === rel) continue;
-          if (!new RegExp(`(?<![\\w-])${flag}(?![\\w-])`).test(all)) problems.push(`${rel}: ${flag} is not in any a11ygate --help (\`${span}\`)`);
+          if (!new RegExp(`(?<![\\w-])${flag}(?![\\w-])`).test(allHelp)) problems.push(`${rel}: ${flag} is not in any a11ygate --help (\`${span}\`)`);
         }
       }
     }
