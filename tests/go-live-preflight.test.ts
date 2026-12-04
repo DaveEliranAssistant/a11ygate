@@ -8,6 +8,15 @@ import { blockNetwork } from './network-guard';
 const root = realpathSync('.');
 const script = 'scripts/go-live-preflight.mjs';
 
+function permissionFlags(version: string, ...readPaths: string[]) {
+  const [major, minor] = version.split('.').map(Number);
+  const stable = major > 22 || (major === 22 && minor >= 13);
+  return [
+    stable ? '--permission' : '--experimental-permission',
+    ...readPaths.map((path) => `--allow-fs-read=${path}`),
+  ];
+}
+
 function run(env: Record<string, string> = {}, args: string[] = []) {
   const result = spawnSync(process.execPath, [...args, script], {
     cwd: root,
@@ -86,14 +95,31 @@ it.each(['true', 'false'])('describes HTTPS destinations and keeps the quote ind
   expect(result.stdout + result.stderr).not.toContain('private');
 });
 
+it.each([
+  ['20.19.6', '--experimental-permission'],
+  ['22.12.0', '--experimental-permission'],
+  ['22.13.0', '--permission'],
+  ['24.22.1', '--permission'],
+])('uses the documented permission flags on Node %s', (version, flag) => {
+  expect(permissionFlags(version, `${root}/*`)).toEqual([flag, `--allow-fs-read=${root}/*`]);
+});
+
 it('runs under Node filesystem permissions with read access limited to the repository', () => {
   const result = run({
     A11YGATE_PRICING_ENABLED: '1',
     A11YGATE_PILOT_REQUEST_URL: 'https://forms.example.test/pilot',
     A11YGATE_CHECKOUT_URL: 'https://checkout.example.test/buy',
-  }, ['--experimental-permission', `--allow-fs-read=${root}/*`]);
+  }, permissionFlags(process.versions.node, `${root}/*`));
   expect(result.status, result.stderr).toBe(0);
   expect(result.stderr).not.toContain('ERR_ACCESS_DENIED');
+});
+
+it('denies the preflight pricing read when config is outside the allowlist', () => {
+  const result = run({}, permissionFlags(process.versions.node, `${root}/scripts/*`, `${root}/lib/*`));
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stderr).toContain('ERR_ACCESS_DENIED');
+  expect(result.stderr).toContain('FileSystemRead');
+  expect(result.stderr).toContain('pricing.json');
 });
 
 it('makes no network calls with both HTTPS destinations configured', async () => {
