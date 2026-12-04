@@ -246,10 +246,11 @@ describe('versions and claims (A11Y-R62)', () => {
   });
 
   it('lists merged tasks R23-R61 and R72-R80 with PR links in the CHANGELOG, and the tasks not included', async () => {
+    // A11Y-R89: A11Y-R34 merged as #52 on 2026-11-29, so it moved from "Not included" to the merged list.
     const changelog = await read('packages/cli/CHANGELOG.md');
     const unreleased = changelog.slice(changelog.indexOf('## [Unreleased]'), changelog.indexOf('## [0.2.0]'));
     const merged: Record<number, number> = {
-      23: 39, 24: 44, 25: 46, 26: 48, 27: 41, 28: 40, 29: 45, 30: 43, 31: 42, 32: 47, 33: 50, 35: 49, 36: 53, 37: 55, 38: 54,
+      23: 39, 24: 44, 25: 46, 26: 48, 27: 41, 28: 40, 29: 45, 30: 43, 31: 42, 32: 47, 33: 50, 34: 52, 35: 49, 36: 53, 37: 55, 38: 54,
       39: 57, 40: 51, 41: 56, 42: 58, 43: 59, 44: 69, 45: 66, 46: 75, 47: 64, 48: 63, 49: 79, 50: 67, 51: 74, 52: 61, 53: 73, 54: 72,
       55: 71, 56: 65, 57: 76, 58: 70, 59: 60, 60: 77, 61: 62,
       72: 91, 73: 92, 74: 93, 75: 94, 76: 95, 77: 96, 78: 99, 79: 98, 80: 97,
@@ -258,6 +259,7 @@ describe('versions and claims (A11Y-R62)', () => {
       expect(unreleased, `R${task}`).toMatch(new RegExp(`A11Y-R${task}\\b[^\\n]*\\[#${pr}]\\(https://github\\.com/DaveEliranAssistant/a11ygate/pull/${pr}\\)`));
     }
     const notIncluded = unreleased.slice(unreleased.indexOf('### Not included'));
-    for (const task of ['A11Y-R34']) expect(notIncluded, task).toContain(task);
+    expect(notIncluded).toContain('None of A11Y-R23 to A11Y-R61 is left out');
+    expect(notIncluded).not.toMatch(/draft waiting for the owner/);
   });
 });
