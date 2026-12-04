@@ -8,6 +8,8 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
+- **A11Y-R87:** `a11ygate --help` and `a11ygate doctor --help` now list `--debug` / `A11YGATE_DEBUG=1` (prints the stack of an unexpected error; default off). Debug behaviour is unchanged.
+
 - **A11Y-R81:** List prospect authorization flags in CLI usage, record the CI demo time, and align the pricing fallback and owner runbook with the pilot flow.
 
 - Disable font ligatures in customer-facing PDFs to keep copied text intact.

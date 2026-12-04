@@ -196,7 +196,7 @@ export async function runDoctor(argv: readonly string[], io: DoctorIo = {}): Pro
   const stdout = io.stdout ?? ((text: string) => process.stdout.write(text));
   const stderr = io.stderr ?? ((text: string) => process.stderr.write(text));
   if (argv.includes('--help') || argv.includes('-h')) {
-    stdout(`Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]\nNode 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.\nDefault exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.\n${AUTOMATED_TESTING_DISCLAIMER}\n`);
+    stdout(`Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]\nNode 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.\nDefault exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.\n--debug (or A11YGATE_DEBUG=1) prints the stack trace of an unexpected error; default off. Works with every command.\n${AUTOMATED_TESTING_DISCLAIMER}\n`);
     return 0;
   }
   let strict = false;

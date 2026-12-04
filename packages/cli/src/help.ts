@@ -47,6 +47,10 @@ Options:
   -h, --help                   Show this help.
       --version                Show the version.
 
+Global options (every command):
+      --debug                  Print the stack trace of an unexpected error. Default: off.
+                               A11YGATE_DEBUG=1 does the same. Not a scan flag; results are unchanged.
+
 Exit codes:
   0  No detected new finding is at or above the threshold; existing debt/unassessed scope remain.
   1  At least one new finding is at or above the threshold.
