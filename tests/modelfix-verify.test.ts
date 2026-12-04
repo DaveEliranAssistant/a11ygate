@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -165,6 +165,42 @@ describe('private temp root (A11Y-R85)', () => {
     } finally {
       await leaked.remove();
     }
+    expect(verifierDirs()).toEqual([]);
+  });
+
+  it('verifyCandidate / verifyCombined / createIsolatedVerifier forward tmpRoot: the live worktree sits under the injected root (no browser)', async () => {
+    // Stub rescanner: runs no browser. It records where the verifier's worktree is while it
+    // exists, and returns an empty scan (so the run ends as target-not-reproduced).
+    const seen: { root: string; leftovers: string[] }[] = [];
+    const stub: Rescanner = {
+      tags: ['wcag2a'],
+      scan: async ({ root }) => {
+        seen.push({ root, leftovers: verifierDirs() });
+        return { status: Object.fromEntries(ROUTES.map((route) => [route, 200])), findings: [], missing: [], engineVersion: 'stub' };
+      },
+      close: async () => undefined,
+    };
+    const opts = { ...options(), rescanner: stub };
+    const results = [
+      await verifyCandidate(correctContrast(), opts),
+      await verifyCombined([correctContrast()], opts),
+      await createIsolatedVerifier(opts).verify(correctContrast()),
+    ];
+    for (const r of results) expect(r).toMatchObject({ verified: false, reason: 'target-not-reproduced' });
+    expect(seen).toHaveLength(3);
+    const privateWorktrees = realpathSync(worktreeRoot);
+    const sharedTmp = realpathSync(tmpdir());
+    for (const { root, leftovers } of seen) {
+      // The scanned tree is <tmpRoot>/a11ygate-modelfix-XXXX/tree.
+      const dir = path.dirname(root);
+      expect(path.basename(root)).toBe('tree');
+      expect(path.basename(dir).startsWith(WORKTREE_PREFIX)).toBe(true);
+      expect(path.dirname(dir)).toBe(privateWorktrees);
+      expect(path.dirname(dir)).not.toBe(sharedTmp);
+      // While it exists, the private-root leftover check sees it (so the afterEach check is meaningful).
+      expect(leftovers).toEqual([path.basename(dir)]);
+    }
+    // Removed after each run.
     expect(verifierDirs()).toEqual([]);
   });
 
