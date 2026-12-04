@@ -77,6 +77,30 @@ describe('0.2.0 readiness addendum 2026-12 (A11Y-R89)', () => {
     }
   });
 
+  // Fix round (Codex judge): each "Why it matters for publish" cell must match `git show --stat <sha>`.
+  it.skipIf(isShallow())('each "why it matters" cell agrees with the files the commit changed', () => {
+    const cells = new Map(
+      [...addendum.matchAll(/^\| (?:A11Y-R\d+|none) \| \[#\d+\]\([^)]+\) \| `([0-9a-f]{7,40})` \|.*\| ([^|]+) \|$/gm)].map((m) => [
+        m[1] as string,
+        (m[2] as string).trim(),
+      ]),
+    );
+    expect(cells.size).toBe(listed.length);
+    for (const [sha, why] of cells) {
+      const files = git(['show', '--format=', '--name-only', sha]).split('\n').filter(Boolean);
+      const touchesCliDist = files.includes('packages/cli/dist/cli.mjs');
+      if (/^Tests only\b/i.test(why)) {
+        expect(files.filter((f) => !/^(tests|e2e)\//.test(f)), `${sha}: "${why}"`).toEqual([]);
+      }
+      if (/does not change `packages\/cli\/dist`/.test(why)) expect(touchesCliDist, `${sha}: "${why}"`).toBe(false);
+      else if (/`packages\/cli\/dist/.test(why)) expect(touchesCliDist, `${sha}: "${why}"`).toBe(true);
+      for (const named of why.matchAll(/`((?:action|packages|lib)\/[^`]+\.(?:mjs|ts))`/g)) {
+        expect(files, `${sha}: "${why}"`).toContain(named[1]);
+      }
+      if (/packaged CHANGELOG/.test(why)) expect(files, `${sha}: "${why}"`).toContain('packages/cli/CHANGELOG.md');
+    }
+  });
+
   it.skipIf(isShallow())(`the table is exactly \`git log --first-parent ${SNAPSHOT}..${BRANCH_BASE}\``, () => {
     const expected = git(['log', '--first-parent', '--format=%h', '--abbrev=7', `${SNAPSHOT}..${BRANCH_BASE}`]).split('\n');
     expect([...listed.map((row) => row.sha)].sort()).toEqual([...expected].sort());
@@ -94,6 +118,17 @@ describe('docs no longer claim A11Y-R34 is unmerged (A11Y-R89)', () => {
     expect(unreleased).not.toMatch(STALE);
     expect(limits).toContain('[#52](https://github.com/DaveEliranAssistant/a11ygate/pull/52)');
     expect(unreleased).toMatch(/A11Y-R34\b[^\n]*\[#52\]\(https:\/\/github\.com\/DaveEliranAssistant\/a11ygate\/pull\/52\)/);
+  });
+
+  it('the CHANGELOG links the addendum with an absolute URL (docs/ is not in the npm tarball)', () => {
+    const changelog = read('packages/cli/CHANGELOG.md');
+    const files: string[] = JSON.parse(read('packages/cli/package.json')).files;
+    expect(files).toContain('CHANGELOG.md');
+    expect(files.some((f) => f.startsWith('docs'))).toBe(false);
+    expect(changelog).toContain(
+      '(https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/releases/0.2.0-readiness-addendum-2026-12.md)',
+    );
+    expect(changelog).not.toMatch(/\]\([^)]*\.\.\/docs\/releases\/0\.2\.0-readiness-addendum-2026-12\.md\)/);
   });
 
   it('the CHANGELOG no longer says 0.2.0 is intended for the npm `next` tag only', () => {

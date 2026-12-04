@@ -2,7 +2,7 @@
 
 All notable changes to `@qe-atlas/a11ygate` are recorded here.
 
-Version **0.2.0** is the current package version on `main`. The approved release cut (2026-11-29) publishes it to the npm `latest` tag; that publish has not happened, so npm `latest` serves **0.1.0** today and there is no npm `next` tag. See the [0.2.0 readiness addendum](../../docs/releases/0.2.0-readiness-addendum-2026-12.md).
+Version **0.2.0** is the current package version on `main`. The approved release cut (2026-11-29) publishes it to the npm `latest` tag; that publish has not happened, so npm `latest` serves **0.1.0** today and there is no npm `next` tag. See the [0.2.0 readiness addendum](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/releases/0.2.0-readiness-addendum-2026-12.md).
 
 Automated testing only. Not a WCAG audit, certification or legal advice.
 
