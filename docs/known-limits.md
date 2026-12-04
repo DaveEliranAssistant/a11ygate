@@ -89,7 +89,7 @@ These affect contributors, not scan results.
 
 - The JUnit XSD used in tests was extended for `skipped@message` (A11Y-R43).
 - The pseudo-terminal review test makes node-pty's macOS `spawn-helper` executable (node-pty 1.1.0 ships it non-executable), and its snapshot normalizes dates and timestamps (A11Y-R51).
-- The model-fix verifier test shares the OS temp directory and can fail under parallel load; it passes alone and in CI (A11Y-R61, A11Y-R51).
+- The model-fix verifier test used to share the OS temp directory and could fail under parallel load (A11Y-R61, A11Y-R51). Closed in A11Y-R85: the test and its e2e counterpart now own a private temp root and pass it to the verifier as `tmpRoot`.
 - A mid-module import in `lib/scan/report.ts` deepens a report/Markdown import cycle; five internal git switches are excluded from the config-schema coverage test (A11Y-R57).
 
 **Informational only. Not legal advice. Not a certification of EAA compliance.** Automated checks cover only part of WCAG; this is evidence, not certification.

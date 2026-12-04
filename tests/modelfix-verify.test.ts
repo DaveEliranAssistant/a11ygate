@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { existsSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { chromium } from 'playwright';
 import type { FixFinding, SourceFile } from '@/lib/fix';
@@ -19,6 +18,7 @@ import {
   type VerifyCandidate,
 } from '@/lib/modelfix';
 import { createIsolatedVerifier, createLocalAxeRescanner, verifyCandidate, verifyCombined, WORKTREE_PREFIX, type Rescanner } from '@/lib/modelfix-verify';
+import { createWorktree } from '@/lib/modelfix-verify/git';
 import { blockNetwork } from './network-guard';
 
 /**
@@ -26,6 +26,12 @@ import { blockNetwork } from './network-guard';
  * git repository; drafts are applied in a disposable worktree pinned to that
  * commit and re-scanned with axe in local headless Chromium. No public URL is
  * ever scanned and outbound network is blocked.
+ *
+ * Temp dirs (A11Y-R85): this file owns a private temp root. The fixture repo
+ * and every verifier worktree live under it (worktrees via the verifier's
+ * `tmpRoot` option, one fresh root per test), so the leftover check never
+ * reads the shared OS temp directory, where other processes' files raced
+ * with it under parallel load. The private roots are always removed.
  */
 
 const FIXTURE = path.join(process.cwd(), 'fixtures', 'modelfix-site');
@@ -45,7 +51,10 @@ let sha: string;
 let page: string;
 let rescanner: Rescanner;
 let net: ReturnType<typeof blockNetwork>;
-let leftoversBefore: Set<string>;
+/** Private temp root owned by this file only (fixture repo + per-test worktree roots). */
+let privateRoot: string;
+/** Per-test worktree root under `privateRoot`, passed to the verifier as `tmpRoot`. */
+let worktreeRoot: string;
 
 function sh(args: string[], cwd = repo): string {
   return execFileSync('git', ['-c', 'user.name=a11ygate test', '-c', 'user.email=test@a11ygate.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -58,8 +67,9 @@ function expectedTree(file: string, content: string): string {
   return execFileSync('git', ['mktree'], { cwd: repo, input: `${listing.join('\n')}\n`, encoding: 'utf8' }).trim();
 }
 
-function verifierDirs(): string[] {
-  return readdirSync(tmpdir()).filter((name) => name.startsWith(WORKTREE_PREFIX));
+/** Verifier worktree dirs left in this test's private root (never the shared OS temp dir). */
+function verifierDirs(root = worktreeRoot): string[] {
+  return readdirSync(root).filter((name) => name.startsWith(WORKTREE_PREFIX));
 }
 
 function request(line: number, ruleId: string, findingId: string, content = page): ModelDraftRequest {
@@ -96,10 +106,12 @@ const heroReq = () => request(HERO_LINE, 'image-alt', 'fp-hero');
 
 /** Deterministic colour fix chosen by the test (not by the stub adapter): #595959 on white is about 7:1. */
 const correctContrast = () => candidate(contrastReq(), draft(contrastReq(), '    <p id="note" style="color: #595959; background: #ffffff">Shipping is free over 50 EUR.</p>'), NOTE);
-const options = () => ({ repoRoot: repo, rescanner, routes: ROUTES });
+const options = () => ({ repoRoot: repo, rescanner, routes: ROUTES, tmpRoot: worktreeRoot });
 
 beforeAll(() => {
-  repo = mkdtempSync(path.join(tmpdir(), 'a11ygate-r3-fixture-'));
+  privateRoot = mkdtempSync(path.join(tmpdir(), 'a11ygate-r85-verify-'));
+  repo = path.join(privateRoot, 'repo');
+  mkdirSync(repo);
   cpSync(FIXTURE, repo, { recursive: true });
   sh(['init', '--quiet', '--initial-branch=main']);
   sh(['add', '.']);
@@ -110,13 +122,16 @@ beforeAll(() => {
 });
 
 afterAll(async () => {
-  await rescanner?.close();
-  rmSync(repo, { recursive: true, force: true });
+  try {
+    await rescanner?.close();
+  } finally {
+    rmSync(privateRoot, { recursive: true, force: true });
+  }
 });
 
 beforeEach(() => {
   net = blockNetwork();
-  leftoversBefore = new Set(verifierDirs());
+  worktreeRoot = mkdtempSync(path.join(privateRoot, 'worktrees-'));
 });
 
 afterEach(() => {
@@ -124,13 +139,91 @@ afterEach(() => {
     expect(net.attempts).toEqual([]);
   } finally {
     net.restore();
-    // (d) No disposable worktree survives a run, pass or fail, and none stays registered.
-    expect(verifierDirs().filter((name) => !leftoversBefore.has(name))).toEqual([]);
-    expect(sh(['worktree', 'list', '--porcelain']).split('\n').filter((line) => line.startsWith('worktree '))).toHaveLength(1);
-    // The caller's working tree is never written.
-    expect(readFileSync(path.join(repo, FILE), 'utf8')).toBe(page);
-    expect(sh(['status', '--porcelain'])).toBe('');
+    try {
+      // (d) No disposable worktree survives a run, pass or fail, and none stays registered.
+      // Only this test's private root is checked, so other processes' temp files cannot fail it.
+      expect(verifierDirs()).toEqual([]);
+      expect(sh(['worktree', 'list', '--porcelain']).split('\n').filter((line) => line.startsWith('worktree '))).toHaveLength(1);
+      // The caller's working tree is never written.
+      expect(readFileSync(path.join(repo, FILE), 'utf8')).toBe(page);
+      expect(sh(['status', '--porcelain'])).toBe('');
+    } finally {
+      // Always removed, even when an assertion above failed.
+      rmSync(worktreeRoot, { recursive: true, force: true });
+      sh(['worktree', 'prune']);
+    }
   }
+});
+
+describe('private temp root (A11Y-R85)', () => {
+  it('the verifier creates its worktree under the injected tmpRoot, and the leftover check sees a real leak there', async () => {
+    const leaked = await createWorktree(repo, sha, worktreeRoot);
+    try {
+      expect(path.dirname(leaked.dir)).toBe(worktreeRoot);
+      // A verifier dir left behind is detected by the private-root check.
+      expect(verifierDirs()).toEqual([path.basename(leaked.dir)]);
+    } finally {
+      await leaked.remove();
+    }
+    expect(verifierDirs()).toEqual([]);
+  });
+
+  it('verifyCandidate / verifyCombined / createIsolatedVerifier forward tmpRoot: the live worktree sits under the injected root (no browser)', async () => {
+    // Stub rescanner: runs no browser. It records where the verifier's worktree is while it
+    // exists, and returns an empty scan (so the run ends as target-not-reproduced).
+    const seen: { root: string; leftovers: string[] }[] = [];
+    const stub: Rescanner = {
+      tags: ['wcag2a'],
+      scan: async ({ root }) => {
+        seen.push({ root, leftovers: verifierDirs() });
+        return { status: Object.fromEntries(ROUTES.map((route) => [route, 200])), findings: [], missing: [], engineVersion: 'stub' };
+      },
+      close: async () => undefined,
+    };
+    const opts = { ...options(), rescanner: stub };
+    const results = [
+      await verifyCandidate(correctContrast(), opts),
+      await verifyCombined([correctContrast()], opts),
+      await createIsolatedVerifier(opts).verify(correctContrast()),
+    ];
+    for (const r of results) expect(r).toMatchObject({ verified: false, reason: 'target-not-reproduced' });
+    expect(seen).toHaveLength(3);
+    const privateWorktrees = realpathSync(worktreeRoot);
+    const sharedTmp = realpathSync(tmpdir());
+    for (const { root, leftovers } of seen) {
+      // The scanned tree is <tmpRoot>/a11ygate-modelfix-XXXX/tree.
+      const dir = path.dirname(root);
+      expect(path.basename(root)).toBe('tree');
+      expect(path.basename(dir).startsWith(WORKTREE_PREFIX)).toBe(true);
+      expect(path.dirname(dir)).toBe(privateWorktrees);
+      expect(path.dirname(dir)).not.toBe(sharedTmp);
+      // While it exists, the private-root leftover check sees it (so the afterEach check is meaningful).
+      expect(leftovers).toEqual([path.basename(dir)]);
+    }
+    // Removed after each run.
+    expect(verifierDirs()).toEqual([]);
+  });
+
+  it('ignores unrelated verifier-prefixed dirs in the shared OS temp directory', () => {
+    const foreign = mkdtempSync(path.join(tmpdir(), WORKTREE_PREFIX));
+    try {
+      expect(readdirSync(tmpdir())).toContain(path.basename(foreign));
+      expect(verifierDirs()).toEqual([]);
+    } finally {
+      rmSync(foreign, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults to the OS temp directory when no tmpRoot is given', async () => {
+    const worktree = await createWorktree(repo, sha);
+    try {
+      expect(path.dirname(worktree.dir)).toBe(tmpdir());
+      expect(path.basename(worktree.dir).startsWith(WORKTREE_PREFIX)).toBe(true);
+    } finally {
+      await worktree.remove();
+    }
+    expect(existsSync(worktree.dir)).toBe(false);
+  });
 });
 
 describe.skipIf(!hasChromium)('fixture baseline', () => {

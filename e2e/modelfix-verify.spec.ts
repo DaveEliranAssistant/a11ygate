@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -39,6 +39,9 @@ test.describe('isolated model-fix verify (local axe re-scan)', () => {
   let sha: string;
   let page: string;
   let rescanner: Rescanner;
+  /** Private temp root owned by this spec (A11Y-R85): fixture repo and verifier worktrees, never the shared OS temp dir. */
+  let privateRoot: string;
+  let worktreeRoot: string;
 
   function sh(args: string[], cwd = repo): string {
     return execFileSync('git', ['-c', 'user.name=a11ygate test', '-c', 'user.email=test@a11ygate.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -78,10 +81,14 @@ test.describe('isolated model-fix verify (local axe re-scan)', () => {
   const uploadReq = () => request(UPLOAD_LINE, 'aria-progressbar-name', 'fp-upload');
   const heroReq = () => request(HERO_LINE, 'image-alt', 'fp-hero');
   const correctContrast = () => candidate(contrastReq(), draft(contrastReq(), '    <p id="note" style="color: #595959; background: #ffffff">Shipping is free over 50 EUR.</p>'), NOTE);
-  const options = () => ({ repoRoot: repo, rescanner, routes: ROUTES });
+  const options = () => ({ repoRoot: repo, rescanner, routes: ROUTES, tmpRoot: worktreeRoot });
 
   test.beforeAll(() => {
-    repo = mkdtempSync(path.join(tmpdir(), 'a11ygate-r3-fixture-'));
+    privateRoot = mkdtempSync(path.join(tmpdir(), 'a11ygate-r85-verify-'));
+    repo = path.join(privateRoot, 'repo');
+    mkdirSync(repo);
+    worktreeRoot = path.join(privateRoot, 'worktrees');
+    mkdirSync(worktreeRoot);
     cpSync(FIXTURE, repo, { recursive: true });
     sh(['init', '--quiet', '--initial-branch=main']);
     sh(['add', '.']);
@@ -92,12 +99,15 @@ test.describe('isolated model-fix verify (local axe re-scan)', () => {
   });
 
   test.afterAll(async () => {
-    await rescanner?.close();
-    rmSync(repo, { recursive: true, force: true });
+    try {
+      await rescanner?.close();
+    } finally {
+      rmSync(privateRoot, { recursive: true, force: true });
+    }
   });
 
   test.afterEach(() => {
-    const leftover = readdirSync(tmpdir()).filter((name) => name.startsWith(WORKTREE_PREFIX));
+    const leftover = readdirSync(worktreeRoot).filter((name) => name.startsWith(WORKTREE_PREFIX));
     expect(leftover, leftover.join(',')).toEqual([]);
     expect(readFileSync(path.join(repo, FILE), 'utf8')).toBe(page);
   });
