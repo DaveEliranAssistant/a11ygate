@@ -2,7 +2,7 @@
 
 All notable changes to `@qe-atlas/a11ygate` are recorded here.
 
-Version **0.2.0** is the current package version on `main`. It is intended for the npm `next` tag only. The npm `latest` tag remains **0.1.0** until a separate approval.
+Version **0.2.0** is the current package version on `main`. The approved release cut (2026-11-29) publishes it to the npm `latest` tag; that publish has not happened, so npm `latest` serves **0.1.0** today and there is no npm `next` tag. See the [0.2.0 readiness addendum](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/releases/0.2.0-readiness-addendum-2026-12.md).
 
 Automated testing only. Not a WCAG audit, certification or legal advice.
 
@@ -25,6 +25,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 - **A11Y-R77:** Add draft outreach templates from warm introductions through conversion ([#96](https://github.com/DaveEliranAssistant/a11ygate/pull/96)).
 - **A11Y-R79:** Build demo-based sample PDFs, screenshots, and an evidence pack ([#98](https://github.com/DaveEliranAssistant/a11ygate/pull/98)).
 - **A11Y-R80:** Add an owner preflight for the pilot-request destination, pricing flag, and checkout configuration ([#97](https://github.com/DaveEliranAssistant/a11ygate/pull/97)).
+- **A11Y-R34:** `scan --start` stops the started process tree on Windows as well as POSIX, with a pull-request workflow that runs the cleanup tests on Ubuntu, macOS and Windows runners ([#52](https://github.com/DaveEliranAssistant/a11ygate/pull/52)).
 
 ### GitLab merge request rule (A11Y-R72)
 
@@ -52,11 +53,11 @@ Everything needed to take one lead from a prospect scan to a pilot and a quote. 
 - The pilot terms and quote wording have no legal or tax review yet; no invoice issuer details.
 - Nothing is sent to prospects or customers by any command; Eliran sends reports and quotes by hand.
 
-Consolidated in A11Y-R62: every task from A11Y-R23 to A11Y-R61 that merged to `main`, with its pull request. The package version is unchanged (**0.2.0**, npm `next` only) and nothing here is published yet. Known gaps recorded for these tasks are collected in [Known limits](../../docs/known-limits.md).
+Consolidated in A11Y-R62: every task from A11Y-R23 to A11Y-R61 that merged to `main`, with its pull request. The package version is unchanged (**0.2.0**; the approved cut targets npm `latest`) and nothing here is published yet. Known gaps recorded for these tasks are collected in [Known limits](../../docs/known-limits.md).
 
 ### Not included
 
-- **A11Y-R34** is not included: its pull request is a draft waiting for the owner.
+- None of A11Y-R23 to A11Y-R61 is left out: A11Y-R34 merged on 2026-11-29 and is listed above.
 - A11Y-R62 is this consolidation (docs and tests only).
 
 ### Upgrade notes

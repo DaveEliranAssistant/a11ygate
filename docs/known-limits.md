@@ -10,7 +10,7 @@ Contents: [Not included](#not-included) Â· [CI integrations](#ci-integrations) Â
 
 ## Not included
 
-- **A11Y-R34** is not on `main`: its pull request is a draft waiting for the owner.
+Nothing from A11Y-R23 to A11Y-R61 is outside `main` any more. A11Y-R34 (Windows `scan --start` process-tree cleanup) merged as [#52](https://github.com/DaveEliranAssistant/a11ygate/pull/52) (`62ae064`) on 2026-11-29.
 
 ## CI integrations
 
@@ -20,7 +20,7 @@ What each CI integration was and was not run on is stated row by row in the [CI 
 - **Azure DevOps.** No Azure DevOps organization was used, so the template has not run on a real agent; the cmd.exe (Windows) path was not executed. Only one `CodeAnalysisLogs` artifact can exist per run; the guide says what to do when another tool already publishes one (A11Y-R24). The `nodeVersion` default is the `22.x` range, not an exact patch version (A11Y-R35). The deprecated Node.js v0 task noted in A11Y-R24 was replaced by `UseNode@1` in A11Y-R35.
 - **CircleCI.** `circleci config validate` was not run (no CircleCI CLI, no Docker, no account). No orb is published; that is an owner action (A11Y-R25).
 - **Bitbucket Pipelines.** No Bitbucket pipeline has run the template. Docker was unavailable, so the Playwright image was not run, and Bitbucket's test-report scanner and artifact upload are not exercised (A11Y-R40).
-- **Framework recipes.** `scan --start` process-group cleanup is tested on macOS/POSIX; Windows process-tree cleanup is not covered (A11Y-R26).
+- **Framework recipes.** `scan --start` process-group cleanup was tested on macOS/POSIX only, and Windows process-tree cleanup was not covered (A11Y-R26). A11Y-R34 ([#52](https://github.com/DaveEliranAssistant/a11ygate/pull/52)) added Windows process-tree cleanup and a pull-request workflow that runs the local-server cleanup tests on Ubuntu, macOS and Windows runners; none of the recipes was run on a Windows developer machine.
 
 ## Crawling and scope
 
