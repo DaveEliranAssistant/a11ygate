@@ -2,12 +2,13 @@ import tiersConfig from '@/config/pricing-tiers.json';
 
 /**
  * Paid-tier configuration (A11Y-R99). The values live in ONE file: config/pricing-tiers.json
- * (bundled into the CLI by build.mjs and read by the web app). To go live, replace exactly:
- *   tiers[0].gumroadProductId  "REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT"
- *   tiers[0].checkoutUrl       "https://REPLACE_ME.gumroad.com/l/REPLACE_REPORT"
- *   tiers[1].gumroadProductId  "REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO"
- *   tiers[1].checkoutUrl       "https://REPLACE_ME.gumroad.com/l/REPLACE_PRO"
- * then run `npm run cli:build`. While any placeholder remains, enforcement is off (everything free).
+ * (bundled into the CLI by build.mjs and read by the web app). The real Gumroad product ids and
+ * checkout URLs are filled in. One switch is left:
+ *   "enforcementEnabled": false   ->   true
+ * The owner flips it ONLY after enabling "Generate a unique license key per sale" on BOTH Gumroad
+ * products and verifying one real key with `a11ygate license activate <key>`, then runs `npm run cli:build`.
+ * Enforcement is on only when isConfigured() (no REPLACE_ placeholder left) AND enforcementEnabled === true.
+ * This is a repository config value, not an environment variable: there is no bypass env var.
  */
 export type TierId = 'report' | 'pro';
 export type Tier = {
@@ -19,7 +20,12 @@ export type Tier = {
   checkoutUrl: string;
   unlocks: string[];
 };
-export type TiersConfig = { currency: string; tiers: Tier[] };
+export type TiersConfig = {
+  currency: string;
+  /** Owner switch. Anything other than the boolean `true` keeps enforcement off. */
+  enforcementEnabled: boolean;
+  tiers: Tier[];
+};
 
 export const TIERS_CONFIG = tiersConfig as TiersConfig;
 
@@ -39,9 +45,17 @@ export function isPlaceholder(value: string): boolean {
   return value.trim() === '' || PLACEHOLDER.test(value);
 }
 
-/** False while any product id or checkout URL is still a placeholder. Enforcement is off until true. */
+/** False while any product id or checkout URL is still a placeholder. */
 export function isConfigured(config: TiersConfig = TIERS_CONFIG): boolean {
   return config.tiers.length > 0 && config.tiers.every(tier => !isPlaceholder(tier.gumroadProductId) && !isPlaceholder(tier.checkoutUrl));
+}
+
+/**
+ * True only when the products are configured AND the owner set `enforcementEnabled: true`.
+ * Gated commands are free (behaviour unchanged) whenever this is false.
+ */
+export function isEnforced(config: TiersConfig = TIERS_CONFIG): boolean {
+  return isConfigured(config) && config.enforcementEnabled === true;
 }
 
 export function tierById(id: TierId, config: TiersConfig = TIERS_CONFIG): Tier {

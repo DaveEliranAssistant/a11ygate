@@ -1,6 +1,6 @@
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { resolveLicense, type LicenseDeps } from './license';
-import { TIERS_CONFIG, formatTierPrice, isConfigured, tierById, type TierId } from './license-config';
+import { TIERS_CONFIG, formatTierPrice, isEnforced, tierById, type TierId } from './license-config';
 
 /**
  * The single choke point for paid features (A11Y-R99). Everything not listed here is free.
@@ -27,12 +27,13 @@ export type EntitlementResult = { allowed: true } | { allowed: false; message: s
 
 /**
  * Free commands return immediately without reading any file or touching the network.
- * While config/pricing-tiers.json still holds placeholders, enforcement is off and every command is allowed.
+ * While config/pricing-tiers.json still holds placeholders, or `enforcementEnabled` is not `true`,
+ * enforcement is off and every command is allowed.
  */
 export async function checkEntitlement(argv: readonly string[], deps: LicenseDeps = {}): Promise<EntitlementResult> {
   const gated = gatedFeature(argv);
   const config = deps.config ?? TIERS_CONFIG;
-  if (!gated || !isConfigured(config)) return { allowed: true };
+  if (!gated || !isEnforced(config)) return { allowed: true };
   const license = await resolveLicense(deps);
   if (license.kind === 'entitled' && satisfies(license.tier, gated.tier)) return { allowed: true };
   const tier = tierById(gated.tier, config);

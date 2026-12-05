@@ -1,14 +1,15 @@
 {
-  "_comment": "A11Y-R99 paid tiers. To go live, replace ONLY the four REPLACE_* values below (gumroadProductId and checkoutUrl of each tier) with the Gumroad product ids and checkout URLs. While any REPLACE_ value remains, license enforcement is off and every command stays free. See docs/licensing.md.",
+  "_comment": "A11Y-R99 paid tiers. The Gumroad product ids and checkout URLs below are the real products. License enforcement stays OFF (every command free, behaviour unchanged) until the owner sets enforcementEnabled to true. Flip it ONLY after enabling 'Generate a unique license key per sale' on BOTH Gumroad products and verifying one real key with `a11ygate license activate <key>`, then run `npm run cli:build`. There is no environment variable that bypasses enforcement. See docs/licensing.md.",
   "currency": "USD",
+  "enforcementEnabled": false,
   "tiers": [
     {
       "id": "report",
       "name": "Full report",
       "priceUsd": 19,
       "billing": "one-time",
-      "gumroadProductId": "REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT",
-      "checkoutUrl": "https://REPLACE_ME.gumroad.com/l/REPLACE_REPORT",
+      "gumroadProductId": "L6clEPfSDNShq_aniVUD-w==",
+      "checkoutUrl": "https://eliranbardavid.gumroad.com/l/fxxzo",
       "unlocks": ["a11ygate report pdf", "a11ygate evidence pack"]
     },
     {
@@ -16,8 +17,8 @@
       "name": "Pro",
       "priceUsd": 9,
       "billing": "monthly",
-      "gumroadProductId": "REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO",
-      "checkoutUrl": "https://REPLACE_ME.gumroad.com/l/REPLACE_PRO",
+      "gumroadProductId": "njEC1JGbe5gAo8tW52tilA==",
+      "checkoutUrl": "https://eliranbardavid.gumroad.com/l/sgxicw",
       "unlocks": ["everything in Full report", "a11ygate ci --projects", "a11ygate trend"]
     }
   ]

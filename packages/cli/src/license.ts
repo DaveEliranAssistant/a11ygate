@@ -11,6 +11,7 @@ import {
   LICENSE_VERIFY_TIMEOUT_MS,
   TIERS_CONFIG,
   isConfigured,
+  isEnforced,
   type TierId,
   type TiersConfig,
 } from './license-config';
@@ -295,7 +296,9 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
   if (command === 'status') {
     const stored = await readLicenseCache(io);
     const envKey = env.A11YGATE_LICENSE_KEY?.trim();
-    stdout(`Enforcement: ${isConfigured(config) ? 'on' : 'off (paid tiers not configured; every command is free)'}\n`);
+    stdout(`Enforcement: ${isEnforced(config) ? 'on'
+      : isConfigured(config) ? 'off (enforcementEnabled is false in config/pricing-tiers.json; every command is free)'
+        : 'off (paid tiers not configured; every command is free)'}\n`);
     if (!envKey && !stored) {
       stdout('License: none. Run a11ygate license activate <key>.\n');
       return 0;

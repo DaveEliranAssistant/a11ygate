@@ -117,7 +117,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## Buying and activating a license
 
-The CLI and the web checker are free. Two optional paid tiers unlock extra exports and CI features. Paid tiers are **not switched on yet**: while [`config/pricing-tiers.json`](config/pricing-tiers.json) holds placeholder product ids, every command stays free and nothing is checked.
+The CLI and the web checker are free. Two optional paid tiers unlock extra exports and CI features. Paid tiers are **not switched on yet**: [`config/pricing-tiers.json`](config/pricing-tiers.json) holds the real Gumroad products but `"enforcementEnabled": false`, so every command stays free and nothing is checked. The owner flips it to `true` only after license keys are enabled on both Gumroad products and one real key has been verified with `a11ygate license activate`.
 
 | Tier | Price | Unlocks |
 | --- | --- | --- |

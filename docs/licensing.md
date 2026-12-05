@@ -16,16 +16,20 @@ The CLI and the web checker are free. Two paid tiers are sold on Gumroad, which 
 
 The tier values live in one file, [`config/pricing-tiers.json`](../config/pricing-tiers.json). It is bundled into the CLI by `packages/cli/build.mjs` and read by the web pricing page.
 
-**While any placeholder (`REPLACE…`) remains, enforcement is off**: every command behaves exactly as before, nothing is read or written and no network request is made. There is no environment variable that bypasses enforcement once real ids are present.
+The real Gumroad products are filled in (Full report: product `L6clEPfSDNShq_aniVUD-w==`, <https://eliranbardavid.gumroad.com/l/fxxzo>; Pro: product `njEC1JGbe5gAo8tW52tilA==`, <https://eliranbardavid.gumroad.com/l/sgxicw>). **Enforcement is still off** because of one explicit switch in the same file:
 
-To go live, replace exactly these four values and rebuild (`npm run cli:build`):
-
-```text
-tiers[0].gumroadProductId  "REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT"
-tiers[0].checkoutUrl       "https://REPLACE_ME.gumroad.com/l/REPLACE_REPORT"
-tiers[1].gumroadProductId  "REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO"
-tiers[1].checkoutUrl       "https://REPLACE_ME.gumroad.com/l/REPLACE_PRO"
+```json
+"enforcementEnabled": false
 ```
+
+Enforcement is on only when every product id and checkout URL is real (no `REPLACE…` placeholder, `isConfigured()`) **and** `enforcementEnabled` is the boolean `true` (`isEnforced()` in `packages/cli/src/license-config.ts`). While it is off, every command behaves exactly as before: gated commands read no file and make no network request. `a11ygate license activate <key>` and `license status` already work, so a real key can be checked before the switch is flipped.
+
+The owner flips `enforcementEnabled` to `true` (then `npm run cli:build`) **only after**:
+
+1. enabling "Generate a unique license key per sale" on **both** Gumroad products (product → Content → license key; as of 2026-12-05 both public product pages report `is_licensed: false`, so buyers would receive no key), and
+2. verifying one real key with `a11ygate license activate <key>` (and `a11ygate license status`).
+
+This is a repository config value, not an environment variable. There is no environment variable that bypasses enforcement once it is on.
 
 ## Commands
 
@@ -65,4 +69,4 @@ The command exits 2 and prints what is locked, the tier and price, the buy URL f
 
 ## Web pricing page
 
-`/pricing` shows Free, Full report and Pro with buy buttons only when `A11YGATE_PRICING_ENABLED` is on (off by default). While a checkout URL is still a placeholder, its button renders disabled with "coming soon" and never links to the placeholder. The repository contains no Cloudflare Pages or other static-export build; the page is rendered by the Next.js server on Vercel and reads the flag per request.
+`/pricing` shows Free, Full report and Pro with buy buttons only when `A11YGATE_PRICING_ENABLED` is on (off by default). The buy buttons link to the real Gumroad checkout URLs from the config; if a checkout URL were a placeholder again, its button would render disabled with "coming soon" and never link to the placeholder. Do not turn the pricing flag on before license keys are enabled on both products. The repository contains no Cloudflare Pages or other static-export build; the page is rendered by the Next.js server on Vercel and reads the flag per request.

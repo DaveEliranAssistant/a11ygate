@@ -8,7 +8,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
-- **A11Y-R99:** Paid tiers via Gumroad license keys: `a11ygate license activate <key>`, `license status`, `license deactivate`, and `A11YGATE_LICENSE_KEY` for CI. Full report ($19 one-time) unlocks `report pdf` and `evidence pack`; Pro ($9/month) also unlocks `ci --projects` and `trend`. Enforcement stays off (every command free, behaviour unchanged) while `config/pricing-tiers.json` holds placeholder product ids. See [docs/licensing.md](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/licensing.md).
+- **A11Y-R99:** Paid tiers via Gumroad license keys: `a11ygate license activate <key>`, `license status`, `license deactivate`, and `A11YGATE_LICENSE_KEY` for CI. Full report ($19 one-time) unlocks `report pdf` and `evidence pack`; Pro ($9/month) also unlocks `ci --projects` and `trend`. `config/pricing-tiers.json` now holds the real Gumroad product ids and checkout URLs, plus an explicit `"enforcementEnabled": false` switch: enforcement is on only when the ids are real **and** that switch is `true`, so every command stays free and behaviour is unchanged until the owner enables license keys on both Gumroad products, verifies one real key with `a11ygate license activate`, and flips the switch. There is no bypass environment variable. See [docs/licensing.md](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/licensing.md).
 
 - **A11Y-R88:** The default web app findings CSV export now ends with the standard automated-testing disclaimer row.
 

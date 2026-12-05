@@ -13,14 +13,26 @@ import { checkEntitlement, gatedFeature } from '@/packages/cli/src/entitlements'
 import {
   licenseCacheFile, maskKey, readLicenseCache, resolveLicense, subscriptionActive, verifyLicense, writeLicenseCache, type LicenseCache,
 } from '@/packages/cli/src/license';
-import { GUMROAD_VERIFY_URL, TIERS_CONFIG, isConfigured, type TiersConfig } from '@/packages/cli/src/license-config';
+import { GUMROAD_VERIFY_URL, TIERS_CONFIG, isConfigured, isEnforced, type TiersConfig } from '@/packages/cli/src/license-config';
 import { helpText } from '@/packages/cli/src/help';
 import { run } from '@/packages/cli/src/run';
 import { blockNetwork } from './network-guard';
 
+/** Explicit test config with enforcement switched on (the shipped config keeps it off). */
 const LIVE: TiersConfig = {
   currency: 'USD',
+  enforcementEnabled: true,
   tiers: TIERS_CONFIG.tiers.map(t => ({ ...t, gumroadProductId: `prod-${t.id}`, checkoutUrl: `https://seller.example/l/${t.id}` })),
+};
+
+/** The pre-fill placeholders, injected explicitly now that the shipped config has the real products. */
+const PLACEHOLDERS: TiersConfig = {
+  currency: 'USD',
+  enforcementEnabled: true,
+  tiers: [
+    { ...TIERS_CONFIG.tiers[0]!, gumroadProductId: 'REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT', checkoutUrl: 'https://REPLACE_ME.gumroad.com/l/REPLACE_REPORT' },
+    { ...TIERS_CONFIG.tiers[1]!, gumroadProductId: 'REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO', checkoutUrl: 'https://REPLACE_ME.gumroad.com/l/REPLACE_PRO' },
+  ],
 };
 
 const REPORT_KEY = 'AAAA1111-BBBB2222-CCCC3333-REPT';
@@ -80,30 +92,74 @@ const cacheRecord = (over: Partial<LicenseCache> = {}): LicenseCache => ({
   subscription: { cancelledAt: null, failedAt: null, endedAt: null }, ...over,
 });
 
-describe('config placeholders (A11Y-R99)', () => {
-  it('ships placeholders, so enforcement is disabled', () => {
-    expect(TIERS_CONFIG.tiers.map(t => [t.id, t.priceUsd, t.billing, t.gumroadProductId])).toEqual([
-      ['report', 19, 'one-time', 'REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT'],
-      ['pro', 9, 'monthly', 'REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO'],
+describe('shipped config: real products, enforcement switch off (A11Y-R99)', () => {
+  it('ships the real Gumroad products with enforcementEnabled=false, so enforcement is off', () => {
+    expect(TIERS_CONFIG.currency).toBe('USD');
+    expect(TIERS_CONFIG.tiers.map(t => [t.id, t.priceUsd, t.billing, t.gumroadProductId, t.checkoutUrl])).toEqual([
+      ['report', 19, 'one-time', 'L6clEPfSDNShq_aniVUD-w==', 'https://eliranbardavid.gumroad.com/l/fxxzo'],
+      ['pro', 9, 'monthly', 'njEC1JGbe5gAo8tW52tilA==', 'https://eliranbardavid.gumroad.com/l/sgxicw'],
     ]);
-    expect(isConfigured()).toBe(false);
+    expect(TIERS_CONFIG.enforcementEnabled).toBe(false);
+    expect(isConfigured()).toBe(true);
+    expect(isEnforced()).toBe(false);
+  });
+
+  it('enforcement needs real ids AND enforcementEnabled === true', () => {
+    expect(isEnforced(LIVE)).toBe(true);
+    expect(isEnforced({ ...LIVE, enforcementEnabled: false })).toBe(false);
+    // Only the boolean true switches it on (a string or a missing field keeps it off).
+    expect(isEnforced({ ...LIVE, enforcementEnabled: 'true' as unknown as boolean })).toBe(false);
+    const missing: Partial<TiersConfig> = { ...LIVE };
+    delete missing.enforcementEnabled;
+    expect(isEnforced(missing as TiersConfig)).toBe(false);
+    expect(isEnforced({ ...TIERS_CONFIG, enforcementEnabled: true })).toBe(true);
+  });
+
+  it('real ids with enforcementEnabled=false: every gated command stays free, no license lookup', async () => {
+    const calls: Call[] = [];
+    for (const argv of [['report', 'pdf', 'x.json'], ['evidence', 'pack'], ['ci', '--projects', 'p.yml'], ['trend', 'packs']]) {
+      expect(await checkEntitlement(argv, { env, fetch: gumroad({}, calls) }), argv.join(' ')).toEqual({ allowed: true });
+      expect(await checkEntitlement(argv, { env, config: { ...LIVE, enforcementEnabled: false }, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
+    }
+    const result = await cli(['report', 'pdf', path.join(dir, 'missing.json')], { config: TIERS_CONFIG, fetch: gumroad({}, calls) });
+    expect(result.stderr).not.toContain('license activate');
+    expect(calls).toEqual([]);
+  });
+
+  it('license activate works before enforcement is on, so the owner can verify one real key', async () => {
+    const calls: Call[] = [];
+    const off = { ...LIVE, enforcementEnabled: false };
+    const result = await cli(['license', 'activate', REPORT_KEY], { config: off, fetch: gumroad({ 'prod-report': { [REPORT_KEY]: {} } }, calls) });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Activated Full report license ****REPT.');
+    expect(calls).toHaveLength(1);
+    const status = await cli(['license', 'status'], { config: off });
+    expect(status.stdout).toContain('Enforcement: off (enforcementEnabled is false');
+    expect((await cli(['license', 'status'])).stdout).toContain('Enforcement: on');
+  });
+});
+
+describe('config placeholders (A11Y-R99)', () => {
+  it('placeholders keep enforcement disabled even with enforcementEnabled=true', () => {
+    expect(isConfigured(PLACEHOLDERS)).toBe(false);
+    expect(isEnforced(PLACEHOLDERS)).toBe(false);
     expect(isConfigured(LIVE)).toBe(true);
-    expect(isConfigured({ ...LIVE, tiers: [LIVE.tiers[0]!, TIERS_CONFIG.tiers[1]!] })).toBe(false);
+    expect(isEnforced({ ...LIVE, tiers: [LIVE.tiers[0]!, PLACEHOLDERS.tiers[1]!] })).toBe(false);
   });
 
   it('placeholder config: gated commands pass straight through without any license lookup', async () => {
     const calls: Call[] = [];
-    expect(await checkEntitlement(['report', 'pdf', 'x.json'], { env, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
-    expect(await checkEntitlement(['trend', 'packs'], { env, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
+    expect(await checkEntitlement(['report', 'pdf', 'x.json'], { env, config: PLACEHOLDERS, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
+    expect(await checkEntitlement(['trend', 'packs'], { env, config: PLACEHOLDERS, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
     expect(calls).toEqual([]);
-    const result = await cli(['trend', path.join(dir, 'missing')], { config: TIERS_CONFIG, fetch: gumroad({}, calls) });
+    const result = await cli(['trend', path.join(dir, 'missing')], { config: PLACEHOLDERS, fetch: gumroad({}, calls) });
     expect(result.stderr).not.toContain('license activate');
     expect(calls).toEqual([]);
   });
 
   it('license activate with placeholder config stores nothing and makes no request', async () => {
     const calls: Call[] = [];
-    const result = await cli(['license', 'activate', REPORT_KEY], { config: TIERS_CONFIG, fetch: gumroad({}, calls) });
+    const result = await cli(['license', 'activate', REPORT_KEY], { config: PLACEHOLDERS, fetch: gumroad({}, calls) });
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('every command is free');
     expect(calls).toEqual([]);
@@ -328,20 +384,27 @@ describe('help and site', () => {
     expect(parsePricingFlag({ A11YGATE_PRICING_ENABLED: '1' })).toBe(true);
   });
 
-  it('placeholder checkout URLs render disabled "coming soon" buttons, never a link', () => {
+  it('the shipped config renders real Gumroad buy links', () => {
     const html = renderToStaticMarkup(createElement(PaidTiers));
     expect(html).toContain('Free');
     expect(html).toContain('$19 one-time');
     expect(html).toContain('$9 per month');
-    expect(html).toContain('<button type="button" disabled="">Buy Full report: coming soon</button>');
-    expect(html).toContain('<button type="button" disabled="">Buy Pro: coming soon</button>');
-    expect(html).not.toContain('REPLACE');
-    expect(html).not.toContain('<a ');
+    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/fxxzo"');
+    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/sgxicw"');
+    expect(html).not.toContain('coming soon');
     expect(html).toContain('a11ygate license activate &lt;key&gt;');
     // The pricing page that hosts the tiers prints the disclaimer once.
     const page = readFileSync('app/pricing/page.tsx', 'utf8');
     expect(page).toContain('<PaidTiers />');
     expect(page).toContain('{AUTOMATED_TESTING_DISCLAIMER}');
+  });
+
+  it('placeholder checkout URLs render disabled "coming soon" buttons, never a link', () => {
+    const html = renderToStaticMarkup(createElement(PaidTiers, { tiers: displayTiers(PLACEHOLDERS) }));
+    expect(html).toContain('<button type="button" disabled="">Buy Full report: coming soon</button>');
+    expect(html).toContain('<button type="button" disabled="">Buy Pro: coming soon</button>');
+    expect(html).not.toContain('REPLACE');
+    expect(html).not.toContain('<a ');
   });
 
   it('configured checkout URLs render buy links', () => {

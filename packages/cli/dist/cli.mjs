@@ -12090,16 +12090,17 @@ import path23 from "node:path";
 
 // config/pricing-tiers.json
 var pricing_tiers_default = {
-  _comment: "A11Y-R99 paid tiers. To go live, replace ONLY the four REPLACE_* values below (gumroadProductId and checkoutUrl of each tier) with the Gumroad product ids and checkout URLs. While any REPLACE_ value remains, license enforcement is off and every command stays free. See docs/licensing.md.",
+  _comment: "A11Y-R99 paid tiers. The Gumroad product ids and checkout URLs below are the real products. License enforcement stays OFF (every command free, behaviour unchanged) until the owner sets enforcementEnabled to true. Flip it ONLY after enabling 'Generate a unique license key per sale' on BOTH Gumroad products and verifying one real key with `a11ygate license activate <key>`, then run `npm run cli:build`. There is no environment variable that bypasses enforcement. See docs/licensing.md.",
   currency: "USD",
+  enforcementEnabled: false,
   tiers: [
     {
       id: "report",
       name: "Full report",
       priceUsd: 19,
       billing: "one-time",
-      gumroadProductId: "REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT",
-      checkoutUrl: "https://REPLACE_ME.gumroad.com/l/REPLACE_REPORT",
+      gumroadProductId: "L6clEPfSDNShq_aniVUD-w==",
+      checkoutUrl: "https://eliranbardavid.gumroad.com/l/fxxzo",
       unlocks: ["a11ygate report pdf", "a11ygate evidence pack"]
     },
     {
@@ -12107,8 +12108,8 @@ var pricing_tiers_default = {
       name: "Pro",
       priceUsd: 9,
       billing: "monthly",
-      gumroadProductId: "REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO",
-      checkoutUrl: "https://REPLACE_ME.gumroad.com/l/REPLACE_PRO",
+      gumroadProductId: "njEC1JGbe5gAo8tW52tilA==",
+      checkoutUrl: "https://eliranbardavid.gumroad.com/l/sgxicw",
       unlocks: ["everything in Full report", "a11ygate ci --projects", "a11ygate trend"]
     }
   ]
@@ -12127,6 +12128,9 @@ function isPlaceholder(value) {
 }
 function isConfigured(config2 = TIERS_CONFIG) {
   return config2.tiers.length > 0 && config2.tiers.every((tier) => !isPlaceholder(tier.gumroadProductId) && !isPlaceholder(tier.checkoutUrl));
+}
+function isEnforced(config2 = TIERS_CONFIG) {
+  return isConfigured(config2) && config2.enforcementEnabled === true;
 }
 function tierById(id, config2 = TIERS_CONFIG) {
   const tier = config2.tiers.find((t) => t.id === id);
@@ -12332,7 +12336,7 @@ async function runLicense(argv2, io = {}) {
   if (command === "status") {
     const stored = await readLicenseCache(io);
     const envKey = env.A11YGATE_LICENSE_KEY?.trim();
-    stdout(`Enforcement: ${isConfigured(config2) ? "on" : "off (paid tiers not configured; every command is free)"}
+    stdout(`Enforcement: ${isEnforced(config2) ? "on" : isConfigured(config2) ? "off (enforcementEnabled is false in config/pricing-tiers.json; every command is free)" : "off (paid tiers not configured; every command is free)"}
 `);
     if (!envKey && !stored) {
       stdout("License: none. Run a11ygate license activate <key>.\n");
@@ -12383,7 +12387,7 @@ function satisfies(have, need) {
 async function checkEntitlement(argv2, deps = {}) {
   const gated = gatedFeature(argv2);
   const config2 = deps.config ?? TIERS_CONFIG;
-  if (!gated || !isConfigured(config2)) return { allowed: true };
+  if (!gated || !isEnforced(config2)) return { allowed: true };
   const license = await resolveLicense(deps);
   if (license.kind === "entitled" && satisfies(license.tier, gated.tier)) return { allowed: true };
   const tier = tierById(gated.tier, config2);
