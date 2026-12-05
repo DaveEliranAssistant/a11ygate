@@ -7,7 +7,7 @@ import { AUTOMATED_LIMITS, buildEvidencePack, COMMIT_UNAVAILABLE_NOTE, EVIDENCE_
 import { createZip, readZip } from '@/lib/evidence/zip';
 import type { VisitOutcome } from '@/lib/scan/crawl';
 import type { AxeResults } from '@/lib/types';
-import { defaultGitCommitMeta, parseEvidenceArgs, runEvidence } from '@/packages/cli/src/evidence';
+import { ciBranchFromEnv, defaultGitCommitMeta, evidenceHelpText, isSafeBranchName, parseEvidenceArgs, runEvidence } from '@/packages/cli/src/evidence';
 import { run } from '@/packages/cli/src/run';
 import { runScan, type ScanEngineFactory } from '@/packages/cli/src/scan';
 
@@ -234,6 +234,57 @@ describe('a11ygate evidence pack', () => {
     await scanFixture();
     expect(await runEvidence(['pack', '--from', 'out', '--commit', SHA], { ...quiet, cwd: dir, version: '0.1.0', gitHead: async () => null, gitCommitMeta: async () => ({ committedAt: 'yesterday' }), env: {} })).toBe(0);
     expect(manifestOf(await entries()).commit).toEqual({ sha: SHA, source: 'flag' });
+  });
+
+  describe('(R91) branch from CI env on a detached checkout', () => {
+    const committedAt = '2026-11-10T16:08:28+02:00';
+    async function commitFor(meta: { committedAt?: string; branch?: string }, env: Record<string, string>, head: string | null = SHA) {
+      await scanFixture();
+      expect(await runEvidence(['pack', '--from', 'out'], { ...quiet, cwd: dir, version: '0.1.0', gitHead: async () => head, gitCommitMeta: async () => meta, env })).toBe(0);
+      return manifestOf(await entries()).commit;
+    }
+
+    it('records GITHUB_HEAD_REF when git has no branch (detached HEAD)', async () => {
+      expect(await commitFor({ committedAt }, { GITHUB_HEAD_REF: 'feat/x', GITHUB_REF_NAME: '12/merge' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: 'feat/x' });
+    });
+
+    it('a branch from git wins over the CI env', async () => {
+      expect(await commitFor({ committedAt, branch: 'from-git' }, { GITHUB_HEAD_REF: 'feat/x', BRANCH_NAME: 'jenkins' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: 'from-git' });
+    });
+
+    it('ignores empty and unsafe env values and falls through to the next variable', async () => {
+      const unsafe = { GITHUB_HEAD_REF: '', GITHUB_REF_NAME: 'feat x', CI_COMMIT_REF_NAME: '../etc', CI_COMMIT_BRANCH: '/abs', BUILD_SOURCEBRANCHNAME: 'a\u0000b', BRANCH_NAME: 'x'.repeat(256), GIT_BRANCH: 'a\\b' };
+      expect(await commitFor({ committedAt }, unsafe)).toEqual({ sha: SHA, source: 'git', committedAt });
+      expect(await commitFor({ committedAt }, { ...unsafe, GIT_BRANCH: 'release/1.2' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: 'release/1.2' });
+      expect(await commitFor({ committedAt }, {})).toEqual({ sha: SHA, source: 'git', committedAt });
+    });
+
+    it('records main from Jenkins GIT_BRANCH=origin/main', async () => {
+      expect(await commitFor({}, { GIT_BRANCH: 'origin/main' })).toEqual({ sha: SHA, source: 'git', branch: 'main' });
+    });
+
+    it('follows the documented order across GitHub, GitLab, Azure and Jenkins', () => {
+      expect(ciBranchFromEnv({ GITHUB_REF_NAME: 'main', CI_COMMIT_REF_NAME: 'gl' })).toBe('main');
+      expect(ciBranchFromEnv({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v1.0.0', CI_COMMIT_BRANCH: 'gl-branch' })).toBe('gl-branch');
+      expect(ciBranchFromEnv({ CI_COMMIT_TAG: 'v1', CI_COMMIT_REF_NAME: 'v1' })).toBeUndefined();
+      expect(ciBranchFromEnv({ CI_COMMIT_REF_NAME: 'gl', BUILD_SOURCEBRANCHNAME: 'az' })).toBe('gl');
+      expect(ciBranchFromEnv({ BUILD_SOURCEBRANCHNAME: 'az', BRANCH_NAME: 'jk' })).toBe('az');
+      expect(ciBranchFromEnv({ BRANCH_NAME: 'jk', GIT_BRANCH: 'origin/other' })).toBe('jk');
+      expect(isSafeBranchName('feat/x')).toBe(true);
+      for (const bad of ['', 'a..b', 'a//b', 'trail/', '-flag', 'tab\there']) expect(isSafeBranchName(bad)).toBe(false);
+    });
+
+    it('keeps committedAt and the unavailable-SHA behaviour unchanged', async () => {
+      expect(await commitFor({ committedAt: 'yesterday' }, { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: SHA, source: 'git', branch: 'feat/x' });
+      expect(await commitFor({ committedAt, branch: 'nope' }, { GITHUB_HEAD_REF: 'feat/x' }, null)).toEqual({ sha: null, source: 'unavailable', note: COMMIT_UNAVAILABLE_NOTE });
+    });
+
+    it('the evidence --help mentions the CI fallback and keeps the disclaimer', () => {
+      const help = evidenceHelpText();
+      expect(help).toContain('On a detached CI');
+      for (const key of ['GITHUB_HEAD_REF', 'GITHUB_REF_NAME', 'CI_COMMIT_REF_NAME', 'CI_COMMIT_BRANCH', 'BUILD_SOURCEBRANCHNAME', 'BRANCH_NAME', 'GIT_BRANCH']) expect(help).toContain(key);
+      expect(help).toContain('Automated testing only. Not a WCAG audit, certification or legal advice.');
+    });
   });
 
   it('(R48) reads committedAt (git log %cI) and branch from a real git work tree', async () => {

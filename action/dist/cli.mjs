@@ -7351,7 +7351,10 @@ Options:
   --commit <sha>   Commit SHA to record. Default: git HEAD of the current directory;
                    if neither is available the manifest records it as unavailable.
                    Inside a git work tree the commit time (git log -1 --format=%cI) and,
-                   for the checked-out HEAD, the branch are recorded too.
+                   for the checked-out HEAD, the branch are recorded too. On a detached CI
+                   checkout the branch falls back to the CI environment (GITHUB_HEAD_REF,
+                   GITHUB_REF_NAME, CI_COMMIT_REF_NAME, CI_COMMIT_BRANCH,
+                   BUILD_SOURCEBRANCHNAME, BRANCH_NAME, GIT_BRANCH); the SHA never does.
 
 The pack contains report.md and report.html (scope, what automated testing cannot cover,
 disclaimer), scan/ (JSON, Markdown, HTML, SARIF, JUnit), engines/<id>.json and screenshots/
@@ -7400,9 +7403,25 @@ async function defaultGitCommitMeta(cwd, sha) {
   const [head, resolved] = await Promise.all([git(cwd, ["rev-parse", "--verify", "HEAD"]), git(cwd, ["rev-parse", "--verify", `${sha}^{commit}`])]);
   if (head && resolved && head === resolved) {
     const branch = await git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
-    if (branch && branch.length <= 255 && !/[\s\0]/.test(branch)) meta.branch = branch;
+    if (branch && isSafeBranchName(branch)) meta.branch = branch;
   }
   return meta;
+}
+function isSafeBranchName(name) {
+  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\]/.test(name) && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-");
+}
+function ciBranchFromEnv(env) {
+  const value = (key) => env[key] ?? "";
+  const candidates = [
+    value("GITHUB_HEAD_REF"),
+    value("GITHUB_REF_TYPE") === "tag" ? "" : value("GITHUB_REF_NAME"),
+    value("CI_COMMIT_TAG") ? "" : value("CI_COMMIT_REF_NAME"),
+    value("CI_COMMIT_BRANCH"),
+    value("BUILD_SOURCEBRANCHNAME"),
+    value("BRANCH_NAME").replace(/^origin\//, ""),
+    value("GIT_BRANCH").replace(/^origin\//, "")
+  ];
+  return candidates.find((candidate) => candidate && isSafeBranchName(candidate));
 }
 function defaultGitHead(cwd) {
   return new Promise((resolve) => {
@@ -7500,7 +7519,11 @@ Run a11ygate evidence --help for usage.
   if (commit.sha) {
     const meta = await (io.gitCommitMeta ?? defaultGitCommitMeta)(cwd, commit.sha).catch(() => ({}));
     if (meta.committedAt && COMMITTED_AT_PATTERN.test(meta.committedAt) && !Number.isNaN(Date.parse(meta.committedAt))) commit.committedAt = meta.committedAt;
-    if (meta.branch) commit.branch = meta.branch;
+    if (meta.branch && isSafeBranchName(meta.branch)) commit.branch = meta.branch;
+    else {
+      const ciBranch = ciBranchFromEnv(io.env ?? process.env);
+      if (ciBranch) commit.branch = ciBranch;
+    }
   }
   const result = buildEvidencePack({
     scanJson,
