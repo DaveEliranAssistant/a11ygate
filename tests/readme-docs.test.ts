@@ -54,6 +54,29 @@ async function runSnippet(rel: string, cwd: string): Promise<number> {
 }
 
 describe('README and docs snippets', () => {
+  it('puts the pilot tarball and all four CI setup commands immediately after the axe quickstart', async () => {
+    const readme = await read(README);
+    const sections = readme.split(/^## /m);
+    const quickstart = sections.findIndex((section) => section.startsWith('5-minute quickstart\n'));
+    expect(quickstart).toBeGreaterThan(0);
+    expect(sections[0]).toContain('[Add the gate to your CI](#add-the-gate-to-your-ci)');
+    const onboarding = sections[quickstart + 1];
+    expect(onboarding).toMatch(/^Add the gate to your CI\n/);
+    expect(onboarding).toContain('npm `latest` still serves `0.1.0`');
+    expect(onboarding).toContain('`0.2.0` is not published to npm');
+    expect(onboarding).toContain('tarball you received');
+    expect(onboarding).toContain('`INSTALL.md`');
+    expect(onboarding).toContain('`npm run pilot:bundle`');
+    expect(onboarding).toContain('](docs/pilot/quickstart.md#1-install-the-tarball-you-received-5-minutes)');
+    for (const target of ['github', 'jenkins', 'gitlab', 'azure-devops']) {
+      expect(onboarding).toContain(`\`npx --no-install a11ygate init --target ${target}\``);
+    }
+    expect(onboarding).toContain('`--pilot`');
+    expect(onboarding).toContain('`npx --no-install a11ygate doctor`');
+    expect(onboarding).toContain(AUTOMATED_TESTING_DISCLAIMER);
+    expect(onboarding).not.toMatch(/@next\b|0\.2\.0`?\s+(?:is\s+)?(?:now\s+)?(?:on|published\s+(?:on|to))\s+npm/i);
+  });
+
   it('every README code block is an include of a tested file, byte-for-byte', async () => {
     const readme = await read(README);
     const fences = [...readme.matchAll(FENCE_RE)];
