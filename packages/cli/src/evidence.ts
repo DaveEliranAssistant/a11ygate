@@ -106,12 +106,15 @@ export async function defaultGitCommitMeta(cwd: string, sha: string): Promise<Gi
 
 /**
  * A branch name safe to record: 1–255 chars, no whitespace, NUL or control characters, no `..`,
- * no backslash, no leading, trailing or doubled `/`, and no path segment that is `.`, starts with
- * `.` or ends in `.lock` (so it cannot read as a path; git rejects these too).
+ * no backslash, no leading, trailing or doubled `/`, no path segment that is `.`, starts with
+ * `.` or ends in `.lock` (so it cannot read as a path), none of `:` (so a drive-qualified path
+ * like `C:/release` is rejected), `~`, `^`, `?`, `*` or `[`, no `@{`, and not a bare `@`.
+ * git check-ref-format rejects all of these too; a lone `@` inside a name (`user@host-fix`) is fine.
  */
 export function isSafeBranchName(name: string): boolean {
   return name.length > 0 && name.length <= 255
-    && !/[\s\0\x00-\x1f\x7f\\]/.test(name)
+    && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name)
+    && !name.includes('@{') && name !== '@'
     && !name.includes('..') && !name.includes('//')
     && !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-')
     && name.split('/').every((segment) => segment !== '.' && !segment.startsWith('.') && !segment.endsWith('.lock'));

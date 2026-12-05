@@ -7412,7 +7412,7 @@ async function defaultGitCommitMeta(cwd, sha) {
   return meta;
 }
 function isSafeBranchName(name) {
-  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\]/.test(name) && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".lock"));
+  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name) && !name.includes("@{") && name !== "@" && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".lock"));
 }
 function ciBranchFromEnv(env) {
   const value = (key) => env[key] ?? "";

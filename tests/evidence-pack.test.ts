@@ -280,6 +280,17 @@ describe('a11ygate evidence pack', () => {
       expect(ciBranchFromEnv({ GITHUB_HEAD_REF: 'feat/./x', GITHUB_REF_NAME: 'feat/x' })).toBe('feat/x');
     });
 
+    it('rejects drive-qualified paths and the other characters git check-ref-format rejects', () => {
+      for (const good of ['feat/x', 'release/1.2', 'main', 'user@host-fix']) expect(isSafeBranchName(good), good).toBe(true);
+      for (const bad of ['C:/release', 'feat~1', 'feat^2', 'feat?x', 'feat*x', 'feat[x', 'feat@{1}', '@']) expect(isSafeBranchName(bad), bad).toBe(false);
+      expect(ciBranchFromEnv({ GITHUB_HEAD_REF: 'C:/release' })).toBeUndefined();
+      expect(ciBranchFromEnv({ GITHUB_HEAD_REF: 'C:/release', GITHUB_REF_NAME: 'feat/x' })).toBe('feat/x');
+    });
+
+    it('records no branch when GITHUB_HEAD_REF is a drive-qualified path', async () => {
+      expect(await commitFor({ committedAt }, { GITHUB_HEAD_REF: 'C:/release' })).toEqual({ sha: SHA, source: 'git', committedAt });
+    });
+
     it('never records a CI branch that holds a secret env value or looks like a credential', async () => {
       const secret = 'ci-branch-secret-value-1234';
       expect(await commitFor({ committedAt }, { DEPLOY_TOKEN: secret, GITHUB_HEAD_REF: secret })).toEqual({ sha: SHA, source: 'git', committedAt });
