@@ -6,7 +6,7 @@ import { PRIVACY_CONTACT } from '@/lib/waitlist/messages';
 export const metadata: Metadata = {
   title: 'Privacy',
   description:
-    'Scans stay in your browser. The waitlist stores an email only if you join and consent. Vercel Web Analytics records cookieless, aggregated page views.',
+    'Scans stay in your browser. The waitlist stores an email only if you join and consent. There is no analytics and no page-view tracking.',
   alternates: { canonical: '/privacy' },
 };
 
@@ -49,8 +49,7 @@ export default function PrivacyPage() {
       <section aria-labelledby="analytics-heading">
         <h2 id="analytics-heading">Page views</h2>
         <p>
-          This site uses Vercel Web Analytics. It is cookieless and records aggregated page views.
-          It does not build a personal profile.
+          This site does not use analytics or page-view tracking. It does not build a personal profile.
         </p>
       </section>
       <section aria-labelledby="waitlist-privacy-heading">

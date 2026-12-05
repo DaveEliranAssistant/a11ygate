@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
-import { Analytics } from '@vercel/analytics/next';
 import { SiteFooter } from '@/components/SiteFooter';
 import { SiteHeader } from '@/components/SiteHeader';
 import { isPricingEnabled } from '@/lib/billing';
@@ -46,7 +45,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           {/* Dynamic routes read the flag per request; static routes take it from the build environment. */}
           <SiteFooter automatedTestingDisclaimer={isPricingEnabled()} />
         </ScanProvider>
-        <Analytics />
       </body>
     </html>
   );
