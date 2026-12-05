@@ -8,6 +8,8 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
+- **A11Y-R99:** Paid tiers via Gumroad license keys: `a11ygate license activate <key>`, `license status`, `license deactivate`, and `A11YGATE_LICENSE_KEY` for CI. Full report ($19 one-time) unlocks `report pdf` and `evidence pack`; Pro ($9/month) also unlocks `ci --projects` and `trend`. Enforcement stays off (every command free, behaviour unchanged) while `config/pricing-tiers.json` holds placeholder product ids. See [docs/licensing.md](https://github.com/DaveEliranAssistant/a11ygate/blob/main/docs/licensing.md).
+
 - **A11Y-R88:** The default web app findings CSV export now ends with the standard automated-testing disclaimer row.
 
 - **A11Y-R87:** `a11ygate --help` and `a11ygate doctor --help` now list `--debug` / `A11YGATE_DEBUG=1` (prints the stack of an unexpected error; default off). Debug behaviour is unchanged.

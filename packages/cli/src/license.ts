@@ -1,0 +1,325 @@
+import { chmod, mkdir, readFile, unlink } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
+import { writeFileAtomic } from './atomic-write';
+import {
+  GUMROAD_VERIFY_URL,
+  LICENSE_CACHE_TTL_MS,
+  LICENSE_OFFLINE_GRACE_DAYS,
+  LICENSE_OFFLINE_GRACE_MS,
+  LICENSE_VERIFY_TIMEOUT_MS,
+  TIERS_CONFIG,
+  isConfigured,
+  type TierId,
+  type TiersConfig,
+} from './license-config';
+
+/** Subscription fields copied from the Gumroad purchase object. */
+export type SubscriptionState = {
+  cancelledAt: string | null;
+  failedAt: string | null;
+  endedAt: string | null;
+};
+
+export type LicenseCache = {
+  schemaVersion: 1;
+  key: string;
+  productId: string;
+  tier: TierId;
+  verifiedAt: string;
+  /** false after Gumroad said the key is unknown, refunded or charged back. */
+  valid: boolean;
+  invalidReason?: string;
+  subscription: SubscriptionState;
+};
+
+export type VerifyResult =
+  | { kind: 'ok'; tier: TierId; productId: string; subscription: SubscriptionState }
+  | { kind: 'invalid'; reason: string }
+  | { kind: 'unavailable'; reason: string };
+
+export type LicenseDeps = {
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+  now?: () => Date;
+  platform?: NodeJS.Platform;
+  config?: TiersConfig;
+};
+
+type GumroadPurchase = {
+  refunded?: boolean;
+  chargebacked?: boolean;
+  subscription_cancelled_at?: string | null;
+  subscription_failed_at?: string | null;
+  subscription_ended_at?: string | null;
+};
+type GumroadResponse = { success?: boolean; message?: string; purchase?: GumroadPurchase };
+
+/** Never print a full key: keep only the last four characters. */
+export function maskKey(key: string): string {
+  const trimmed = key.trim();
+  return trimmed.length <= 8 ? '****' : `****${trimmed.slice(-4)}`;
+}
+
+/** $XDG_CONFIG_HOME/a11ygate, %APPDATA%\a11ygate on Windows, else ~/.config/a11ygate. */
+export function licenseCacheFile(deps: LicenseDeps = {}): string {
+  const env = deps.env ?? process.env;
+  const platform = deps.platform ?? process.platform;
+  const base = env.XDG_CONFIG_HOME
+    || (platform === 'win32' && env.APPDATA)
+    || path.join(env.HOME || env.USERPROFILE || os.homedir(), '.config');
+  return path.join(base, 'a11ygate', 'license.json');
+}
+
+function isCache(value: unknown): value is LicenseCache {
+  const v = value as Partial<LicenseCache> | null;
+  return !!v && typeof v === 'object' && v.schemaVersion === 1 && typeof v.key === 'string' && v.key !== ''
+    && (v.tier === 'report' || v.tier === 'pro') && typeof v.productId === 'string' && typeof v.valid === 'boolean'
+    && typeof v.verifiedAt === 'string' && !Number.isNaN(Date.parse(v.verifiedAt))
+    && !!v.subscription && typeof v.subscription === 'object';
+}
+
+/** Missing, unreadable or corrupt cache files read as "no cache" (never a crash). */
+export async function readLicenseCache(deps: LicenseDeps = {}): Promise<LicenseCache | undefined> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(licenseCacheFile(deps), 'utf8'));
+    return isCache(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function writeLicenseCache(cache: LicenseCache, deps: LicenseDeps = {}): Promise<void> {
+  const file = licenseCacheFile(deps);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(file, `${JSON.stringify(cache, null, 2)}\n`, { mode: 0o600 });
+  await chmod(file, 0o600).catch(() => {});
+}
+
+export async function removeLicenseCache(deps: LicenseDeps = {}): Promise<boolean> {
+  try {
+    await unlink(licenseCacheFile(deps));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function subscriptionOf(purchase: GumroadPurchase | undefined): SubscriptionState {
+  return {
+    cancelledAt: purchase?.subscription_cancelled_at ?? null,
+    failedAt: purchase?.subscription_failed_at ?? null,
+    endedAt: purchase?.subscription_ended_at ?? null,
+  };
+}
+
+/**
+ * A Pro subscription is active unless (conservative reading of the Gumroad fields):
+ * - subscription_failed_at is set (payment failed), or
+ * - subscription_ended_at is set (any value: Gumroad sets it when access has ended), or
+ * - subscription_cancelled_at is set and is now or in the past.
+ * A cancellation dated in the future (scheduled for the end of the paid period) stays active until then.
+ */
+export function subscriptionActive(sub: SubscriptionState, now: Date): boolean {
+  if (sub.failedAt) return false;
+  if (sub.endedAt) return false;
+  if (sub.cancelledAt) {
+    const at = Date.parse(sub.cancelledAt);
+    if (Number.isNaN(at) || at <= now.getTime()) return false;
+  }
+  return true;
+}
+
+async function verifyProduct(key: string, productId: string, deps: LicenseDeps): Promise<{ status: 'ok'; purchase: GumroadPurchase } | { status: 'invalid'; reason: string } | { status: 'unavailable'; reason: string }> {
+  const doFetch = deps.fetch ?? globalThis.fetch;
+  let response: Response;
+  try {
+    response = await doFetch(GUMROAD_VERIFY_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ product_id: productId, license_key: key, increment_uses_count: 'false' }).toString(),
+      signal: AbortSignal.timeout(LICENSE_VERIFY_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const name = (error as Error)?.name;
+    return { status: 'unavailable', reason: name === 'TimeoutError' || name === 'AbortError' ? 'the license server did not answer in time' : 'the license server could not be reached' };
+  }
+  if (response.status >= 500) return { status: 'unavailable', reason: `the license server answered HTTP ${response.status}` };
+  let body: GumroadResponse = {};
+  try {
+    body = (await response.json()) as GumroadResponse;
+  } catch {
+    if (response.ok) return { status: 'unavailable', reason: 'the license server sent an unreadable answer' };
+  }
+  if (!response.ok || body.success !== true) return { status: 'invalid', reason: 'this license key does not exist for this product' };
+  const purchase = body.purchase ?? {};
+  if (purchase.refunded) return { status: 'invalid', reason: 'this purchase was refunded' };
+  if (purchase.chargebacked) return { status: 'invalid', reason: 'this purchase was charged back' };
+  return { status: 'ok', purchase };
+}
+
+/**
+ * Verify a key against the report product, then the Pro product. The first product that accepts the
+ * key decides the tier. Network errors, timeouts and 5xx answers are "unavailable", never "invalid".
+ */
+export async function verifyLicense(key: string, deps: LicenseDeps = {}): Promise<VerifyResult> {
+  const config = deps.config ?? TIERS_CONFIG;
+  let unavailable: string | undefined;
+  let invalid: string | undefined;
+  for (const id of ['report', 'pro'] as const) {
+    const tier = config.tiers.find(t => t.id === id);
+    if (!tier) continue;
+    const result = await verifyProduct(key.trim(), tier.gumroadProductId, deps);
+    if (result.status === 'ok') return { kind: 'ok', tier: id, productId: tier.gumroadProductId, subscription: subscriptionOf(result.purchase) };
+    if (result.status === 'unavailable') unavailable ??= result.reason;
+    // Refund/chargeback on a product that knows the key beats "unknown key" from the other product.
+    else if (!invalid || invalid.startsWith('this license key does not exist')) invalid = result.reason;
+  }
+  if (unavailable) return { kind: 'unavailable', reason: unavailable };
+  return { kind: 'invalid', reason: invalid ?? 'this license key does not exist for this product' };
+}
+
+export function cacheFromVerify(key: string, result: Extract<VerifyResult, { kind: 'ok' }>, now: Date): LicenseCache {
+  return { schemaVersion: 1, key: key.trim(), productId: result.productId, tier: result.tier, verifiedAt: now.toISOString(), valid: true, subscription: result.subscription };
+}
+
+/** Entitled tier of a valid cache record right now: "pro" only while the subscription is active. */
+export function effectiveTier(cache: Pick<LicenseCache, 'tier' | 'valid' | 'subscription'>, now: Date): TierId | undefined {
+  if (!cache.valid) return undefined;
+  if (cache.tier === 'pro') return subscriptionActive(cache.subscription, now) ? 'pro' : undefined;
+  return 'report';
+}
+
+export type ResolvedLicense =
+  | { kind: 'none' }
+  | { kind: 'entitled'; tier: TierId; key: string; source: 'env' | 'stored'; offline?: boolean }
+  | { kind: 'not-entitled'; key: string; source: 'env' | 'stored'; reason: string };
+
+/**
+ * The single license lookup for gated commands. Env A11YGATE_LICENSE_KEY wins over the stored key.
+ * Re-verifies at most once per LICENSE_CACHE_TTL_MS; honours a cache younger than the offline grace
+ * when the server is unavailable. A stored key's cache is updated; an env-only key is not written to disk.
+ */
+export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLicense> {
+  const env = deps.env ?? process.env;
+  const now = (deps.now ?? (() => new Date()))();
+  const stored = await readLicenseCache(deps);
+  const envKey = env.A11YGATE_LICENSE_KEY?.trim();
+  const key = envKey || stored?.key;
+  if (!key) return { kind: 'none' };
+  const source = envKey ? 'env' : 'stored';
+  const cache = stored && stored.key === key ? stored : undefined;
+  const age = cache ? now.getTime() - Date.parse(cache.verifiedAt) : Infinity;
+
+  const judge = (record: LicenseCache, offline?: boolean): ResolvedLicense => {
+    const tier = effectiveTier(record, now);
+    if (tier) return { kind: 'entitled', tier, key, source, ...(offline ? { offline } : {}) };
+    return { kind: 'not-entitled', key, source, reason: record.valid ? 'the Pro subscription is cancelled, failed or ended' : (record.invalidReason ?? 'the license is not valid') };
+  };
+
+  if (cache && age >= 0 && age < LICENSE_CACHE_TTL_MS) return judge(cache);
+
+  const result = await verifyLicense(key, deps);
+  if (result.kind === 'ok') {
+    const record = cacheFromVerify(key, result, now);
+    if (source === 'stored' || cache) await writeLicenseCache(record, deps).catch(() => {});
+    return judge(record);
+  }
+  if (result.kind === 'invalid') {
+    if (cache) await writeLicenseCache({ ...cache, valid: false, invalidReason: result.reason, verifiedAt: now.toISOString() }, deps).catch(() => {});
+    return { kind: 'not-entitled', key, source, reason: result.reason };
+  }
+  if (cache && age >= 0 && age < LICENSE_OFFLINE_GRACE_MS) return judge(cache, true);
+  return {
+    kind: 'not-entitled', key, source,
+    reason: cache
+      ? `${result.reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days`
+      : `${result.reason} and this key has never been verified on this machine`,
+  };
+}
+
+const LICENSE_HELP = `Usage:
+  a11ygate license activate <key>   Verify a license key with Gumroad and store it on this machine
+  a11ygate license status           Show the stored or A11YGATE_LICENSE_KEY license (offline)
+  a11ygate license deactivate       Remove the stored license from this machine
+
+The CLI and web checker are free. A license unlocks the paid tiers listed in docs/licensing.md.
+A11YGATE_LICENSE_KEY (for CI secrets) wins over the stored key. Keys are never printed in full.
+The stored file is <config dir>/a11ygate/license.json (XDG_CONFIG_HOME, APPDATA or ~/.config), mode 0600.
+${AUTOMATED_TESTING_DISCLAIMER}
+`;
+
+export type LicenseIo = LicenseDeps & { stdout?: (chunk: string) => void; stderr?: (chunk: string) => void };
+
+function tierName(id: TierId, config: TiersConfig): string {
+  return config.tiers.find(t => t.id === id)?.name ?? id;
+}
+
+export async function runLicense(argv: readonly string[], io: LicenseIo = {}): Promise<number> {
+  const stdout = io.stdout ?? ((chunk: string) => process.stdout.write(chunk));
+  const stderr = io.stderr ?? ((chunk: string) => process.stderr.write(chunk));
+  const config = io.config ?? TIERS_CONFIG;
+  const now = (io.now ?? (() => new Date()))();
+  const env = io.env ?? process.env;
+  if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
+    (argv.length === 0 ? stderr : stdout)(LICENSE_HELP);
+    return argv.length === 0 ? 2 : 0;
+  }
+  const [command, ...rest] = argv;
+  if (command === 'activate') {
+    const key = rest[0]?.trim();
+    if (!key || rest.length > 1) {
+      stderr('Usage: a11ygate license activate <key>\n');
+      return 2;
+    }
+    if (!isConfigured(config)) {
+      stdout('Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n');
+      return 0;
+    }
+    const result = await verifyLicense(key, io);
+    if (result.kind === 'ok') {
+      const record = cacheFromVerify(key, result, now);
+      await writeLicenseCache(record, io);
+      const active = effectiveTier(record, now);
+      stdout(`Activated ${tierName(result.tier, config)} license ${maskKey(key)}.\n`);
+      if (!active) stdout('The Pro subscription is cancelled, failed or ended, so Pro commands stay locked.\n');
+      stdout(`Stored in ${licenseCacheFile(io)}.\n`);
+      return 0;
+    }
+    stderr(result.kind === 'invalid'
+      ? `License ${maskKey(key)} was not activated: ${result.reason}.\n`
+      : `License ${maskKey(key)} was not activated: ${result.reason}. Try again later.\n`);
+    return 2;
+  }
+  if (command === 'status') {
+    const stored = await readLicenseCache(io);
+    const envKey = env.A11YGATE_LICENSE_KEY?.trim();
+    stdout(`Enforcement: ${isConfigured(config) ? 'on' : 'off (paid tiers not configured; every command is free)'}\n`);
+    if (!envKey && !stored) {
+      stdout('License: none. Run a11ygate license activate <key>.\n');
+      return 0;
+    }
+    const key = (envKey || stored?.key) as string;
+    stdout(`License: ${maskKey(key)} (${envKey ? 'A11YGATE_LICENSE_KEY' : 'stored'})\n`);
+    const record = stored && stored.key === key ? stored : undefined;
+    if (!record) {
+      stdout('Not verified on this machine yet; the next paid command verifies it.\n');
+      return 0;
+    }
+    const tier = effectiveTier(record, now);
+    stdout(`Tier: ${tierName(record.tier, config)}${tier ? '' : ' (not active)'}\n`);
+    if (!record.valid && record.invalidReason) stdout(`Reason: ${record.invalidReason}\n`);
+    if (record.tier === 'pro') stdout(`Subscription: ${subscriptionActive(record.subscription, now) ? 'active' : 'cancelled, failed or ended'}\n`);
+    stdout(`Last verified: ${record.verifiedAt}\n`);
+    return 0;
+  }
+  if (command === 'deactivate') {
+    const removed = await removeLicenseCache(io);
+    stdout(removed ? 'Removed the stored license from this machine.\n' : 'No stored license on this machine.\n');
+    if (env.A11YGATE_LICENSE_KEY?.trim()) stdout('A11YGATE_LICENSE_KEY is still set in this environment.\n');
+    return 0;
+  }
+  stderr(`Unknown license command "${command}". Use activate, status or deactivate.\n`);
+  return 2;
+}

@@ -28,6 +28,7 @@ const invocations: string[][] = [
   ['outreach', '--help'],
   ['pilot', 'report', '--help'],
   ['trend', '--help'],
+  ['license', '--help'],
 ];
 
 describe('CLI --help disclaimer (AC-30)', () => {

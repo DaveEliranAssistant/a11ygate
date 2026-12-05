@@ -36,6 +36,8 @@ import { debugDetail } from './fatal';
 import { runProspect } from './prospect';
 import { runEstimate } from './estimate';
 import { runExport } from './export';
+import { checkEntitlement } from './entitlements';
+import { runLicense, type LicenseDeps } from './license';
 
 declare const A11YGATE_PILOT_VERSION_SUFFIX: string;
 
@@ -45,6 +47,8 @@ export type RunIo = {
   stderr?: (chunk: string) => void;
   now?: () => Date;
   env?: NodeJS.ProcessEnv;
+  /** Test seam for license checks (fetch, config, platform). */
+  license?: Omit<LicenseDeps, 'env' | 'now'>;
 };
 
 type ReadOk = { ok: true; documents: { name: string; text: string }[] };
@@ -169,6 +173,11 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
   const stderr = io.stderr ?? ((chunk: string) => process.stderr.write(chunk));
   const cwd = io.cwd ?? process.cwd();
   const now = io.now ?? (() => new Date());
+
+  if (argv[0] === 'license') return runLicense(argv.slice(1), { ...io.license, env: io.env, now: io.now, stdout, stderr });
+  // Paid-tier gate (A11Y-R99): a no-op for free commands and while the tier config holds placeholders.
+  const entitlement = await checkEntitlement(argv, { ...io.license, env: io.env, now: io.now });
+  if (!entitlement.allowed) { stderr(entitlement.message); return 2; }
 
   if (argv[0] === 'init') return runInit(argv.slice(1), io);
   if (argv[0] === 'doctor') return runDoctor(argv.slice(1), io);

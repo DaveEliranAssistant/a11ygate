@@ -1,0 +1,24 @@
+{
+  "_comment": "A11Y-R99 paid tiers. To go live, replace ONLY the four REPLACE_* values below (gumroadProductId and checkoutUrl of each tier) with the Gumroad product ids and checkout URLs. While any REPLACE_ value remains, license enforcement is off and every command stays free. See docs/licensing.md.",
+  "currency": "USD",
+  "tiers": [
+    {
+      "id": "report",
+      "name": "Full report",
+      "priceUsd": 19,
+      "billing": "one-time",
+      "gumroadProductId": "REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT",
+      "checkoutUrl": "https://REPLACE_ME.gumroad.com/l/REPLACE_REPORT",
+      "unlocks": ["a11ygate report pdf", "a11ygate evidence pack"]
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "priceUsd": 9,
+      "billing": "monthly",
+      "gumroadProductId": "REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO",
+      "checkoutUrl": "https://REPLACE_ME.gumroad.com/l/REPLACE_PRO",
+      "unlocks": ["everything in Full report", "a11ygate ci --projects", "a11ygate trend"]
+    }
+  ]
+}

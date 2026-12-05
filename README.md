@@ -115,6 +115,26 @@ The pilot path uses existing CLI commands: `a11ygate prospect --from <scan-dir>`
 
 Automated testing only. Not a WCAG audit, certification or legal advice.
 
+## Buying and activating a license
+
+The CLI and the web checker are free. Two optional paid tiers unlock extra exports and CI features. Paid tiers are **not switched on yet**: while [`config/pricing-tiers.json`](config/pricing-tiers.json) holds placeholder product ids, every command stays free and nothing is checked.
+
+| Tier | Price | Unlocks |
+| --- | --- | --- |
+| Free | $0 | Regression gate, `scan`, `baseline`, `review`, `report` (Markdown/JSON), `export tickets`, `doctor`, `init`, `estimate`, `prospect`, web checker, GitHub Action gate |
+| Full report | $19 one-time | `a11ygate report pdf` and `a11ygate evidence pack` |
+| Pro | $9/month | Everything in Full report, plus `a11ygate ci --projects` and `a11ygate trend` |
+
+- **Buy:** use the buy buttons on the pricing page (shown once pricing is enabled). Checkout and license keys are handled by Gumroad.
+- **Activate:** `a11ygate license activate <key>`, then check it with `a11ygate license status`. `a11ygate license deactivate` removes it from the machine.
+- **CI:** store the key as a secret and expose it as `A11YGATE_LICENSE_KEY`; it wins over a stored key. Keys are never printed in full.
+- **Offline:** a gated command re-checks the key at most once a day. If the license server cannot be reached, a successful check from the last 7 days is honoured.
+- **Refunds and cancellations:** a refunded or charged-back key stops working at the next check. A Pro subscription that is cancelled, failed or ended stops unlocking paid commands at the next check; the free commands keep working.
+
+A locked command exits 2 and names the tier, price, buy link and `a11ygate license activate <key>`. Technical details: [docs/licensing.md](docs/licensing.md).
+
+Automated testing only. Not a WCAG audit, certification or legal advice.
+
 ## Web app
 
 Run `npm install`, then `npm run dev`.

@@ -1,0 +1,353 @@
+import { readFileSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
+import { parsePricingFlag } from '@/lib/billing-env.mjs';
+import { displayTiers } from '@/lib/paid-tiers';
+import { PaidTiers } from '@/components/PaidTiers';
+import { checkEntitlement, gatedFeature } from '@/packages/cli/src/entitlements';
+import {
+  licenseCacheFile, maskKey, readLicenseCache, resolveLicense, subscriptionActive, verifyLicense, writeLicenseCache, type LicenseCache,
+} from '@/packages/cli/src/license';
+import { GUMROAD_VERIFY_URL, TIERS_CONFIG, isConfigured, type TiersConfig } from '@/packages/cli/src/license-config';
+import { helpText } from '@/packages/cli/src/help';
+import { run } from '@/packages/cli/src/run';
+import { blockNetwork } from './network-guard';
+
+const LIVE: TiersConfig = {
+  currency: 'USD',
+  tiers: TIERS_CONFIG.tiers.map(t => ({ ...t, gumroadProductId: `prod-${t.id}`, checkoutUrl: `https://seller.example/l/${t.id}` })),
+};
+
+const REPORT_KEY = 'AAAA1111-BBBB2222-CCCC3333-REPT';
+const PRO_KEY = 'AAAA1111-BBBB2222-CCCC3333-PROK';
+const NOW = new Date('2026-12-05T12:00:00Z');
+const DAY = 24 * 60 * 60 * 1000;
+
+type Call = { url: string; params: URLSearchParams };
+type Purchase = Record<string, unknown>;
+
+/** Fake Gumroad: `keys` maps product id -> key -> purchase (undefined = unknown key). */
+function gumroad(keys: Record<string, Record<string, Purchase>>, calls: Call[] = [], mode: 'ok' | 'network' | '5xx' | 'timeout' = 'ok'): typeof fetch {
+  return (async (url: string | URL | Request, init?: RequestInit) => {
+    const params = new URLSearchParams(String(init?.body));
+    calls.push({ url: String(url), params });
+    if (mode === 'network') throw new TypeError('fetch failed');
+    if (mode === 'timeout') throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    if (mode === '5xx') return new Response('bad gateway', { status: 502 });
+    const purchase = keys[params.get('product_id') ?? '']?.[params.get('license_key') ?? ''];
+    if (!purchase) return Response.json({ success: false, message: 'That license does not exist for the provided product.' }, { status: 404 });
+    return Response.json({ success: true, uses: 0, purchase: { refunded: false, chargebacked: false, ...purchase } });
+  }) as typeof fetch;
+}
+
+const SELLER = gumroad({ 'prod-report': { [REPORT_KEY]: {} }, 'prod-pro': { [PRO_KEY]: { subscription_cancelled_at: null } } });
+
+let dir: string;
+let env: NodeJS.ProcessEnv;
+let guard: ReturnType<typeof blockNetwork>;
+beforeEach(async () => {
+  guard = blockNetwork();
+  dir = await mkdtemp(path.join(os.tmpdir(), 'a11ygate-license-'));
+  env = { XDG_CONFIG_HOME: dir } as unknown as NodeJS.ProcessEnv;
+});
+afterEach(async () => {
+  expect(guard.attempts).toEqual([]);
+  guard.restore();
+  await rm(dir, { recursive: true, force: true });
+});
+
+function cli(argv: string[], options: { fetch?: typeof fetch; config?: TiersConfig; now?: Date; env?: NodeJS.ProcessEnv } = {}) {
+  let stdout = '';
+  let stderr = '';
+  const done = run(argv, {
+    cwd: dir,
+    env: options.env ?? env,
+    now: () => options.now ?? NOW,
+    stdout: c => { stdout += c; },
+    stderr: c => { stderr += c; },
+    license: { fetch: options.fetch ?? SELLER, config: options.config ?? LIVE },
+  });
+  return done.then(code => ({ code, stdout, stderr }));
+}
+
+const cacheRecord = (over: Partial<LicenseCache> = {}): LicenseCache => ({
+  schemaVersion: 1, key: REPORT_KEY, productId: 'prod-report', tier: 'report', verifiedAt: NOW.toISOString(), valid: true,
+  subscription: { cancelledAt: null, failedAt: null, endedAt: null }, ...over,
+});
+
+describe('config placeholders (A11Y-R99)', () => {
+  it('ships placeholders, so enforcement is disabled', () => {
+    expect(TIERS_CONFIG.tiers.map(t => [t.id, t.priceUsd, t.billing, t.gumroadProductId])).toEqual([
+      ['report', 19, 'one-time', 'REPLACE_WITH_GUMROAD_PRODUCT_ID_REPORT'],
+      ['pro', 9, 'monthly', 'REPLACE_WITH_GUMROAD_PRODUCT_ID_PRO'],
+    ]);
+    expect(isConfigured()).toBe(false);
+    expect(isConfigured(LIVE)).toBe(true);
+    expect(isConfigured({ ...LIVE, tiers: [LIVE.tiers[0]!, TIERS_CONFIG.tiers[1]!] })).toBe(false);
+  });
+
+  it('placeholder config: gated commands pass straight through without any license lookup', async () => {
+    const calls: Call[] = [];
+    expect(await checkEntitlement(['report', 'pdf', 'x.json'], { env, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
+    expect(await checkEntitlement(['trend', 'packs'], { env, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
+    expect(calls).toEqual([]);
+    const result = await cli(['trend', path.join(dir, 'missing')], { config: TIERS_CONFIG, fetch: gumroad({}, calls) });
+    expect(result.stderr).not.toContain('license activate');
+    expect(calls).toEqual([]);
+  });
+
+  it('license activate with placeholder config stores nothing and makes no request', async () => {
+    const calls: Call[] = [];
+    const result = await cli(['license', 'activate', REPORT_KEY], { config: TIERS_CONFIG, fetch: gumroad({}, calls) });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('every command is free');
+    expect(calls).toEqual([]);
+    expect(await readLicenseCache({ env })).toBeUndefined();
+  });
+});
+
+describe('Gumroad verification', () => {
+  it('valid report key: posts product_id, license_key and increment_uses_count=false', async () => {
+    const calls: Call[] = [];
+    const result = await verifyLicense(REPORT_KEY, { fetch: gumroad({ 'prod-report': { [REPORT_KEY]: {} } }, calls), config: LIVE });
+    expect(result).toMatchObject({ kind: 'ok', tier: 'report', productId: 'prod-report' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(GUMROAD_VERIFY_URL);
+    expect(Object.fromEntries(calls[0]!.params)).toEqual({ product_id: 'prod-report', license_key: REPORT_KEY, increment_uses_count: 'false' });
+  });
+
+  it('valid pro key: report product first, then pro', async () => {
+    const calls: Call[] = [];
+    const result = await verifyLicense(PRO_KEY, { fetch: gumroad({ 'prod-pro': { [PRO_KEY]: {} } }, calls), config: LIVE });
+    expect(result).toMatchObject({ kind: 'ok', tier: 'pro', productId: 'prod-pro' });
+    expect(calls.map(c => c.params.get('product_id'))).toEqual(['prod-report', 'prod-pro']);
+  });
+
+  it.each([
+    ['refunded', { refunded: true }, 'refunded'],
+    ['chargebacked', { chargebacked: true }, 'charged back'],
+  ])('%s purchase is invalid', async (_label, purchase, reason) => {
+    const result = await verifyLicense(REPORT_KEY, { fetch: gumroad({ 'prod-report': { [REPORT_KEY]: purchase } }), config: LIVE });
+    expect(result).toEqual({ kind: 'invalid', reason: expect.stringContaining(reason) });
+  });
+
+  it('unknown key is invalid', async () => {
+    expect(await verifyLicense('NOPE-NOPE-NOPE', { fetch: SELLER, config: LIVE })).toMatchObject({ kind: 'invalid', reason: expect.stringContaining('does not exist') });
+  });
+
+  it.each(['network', '5xx', 'timeout'] as const)('%s is unavailable, never invalid', async (mode) => {
+    expect(await verifyLicense(REPORT_KEY, { fetch: gumroad({}, [], mode), config: LIVE })).toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('subscription state: cancelled (past), failed or ended is inactive; future cancellation is active', () => {
+    const base = { cancelledAt: null, failedAt: null, endedAt: null };
+    expect(subscriptionActive(base, NOW)).toBe(true);
+    expect(subscriptionActive({ ...base, failedAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(false);
+    expect(subscriptionActive({ ...base, endedAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(false);
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(false);
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-12-20T00:00:00Z' }, NOW)).toBe(true);
+  });
+});
+
+describe('a11ygate license', () => {
+  it('activate stores a 0600 cache under XDG_CONFIG_HOME and masks the key', async () => {
+    const result = await cli(['license', 'activate', REPORT_KEY]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Activated Full report license ****REPT.');
+    expect(`${result.stdout}${result.stderr}`).not.toContain(REPORT_KEY);
+    const file = path.join(dir, 'a11ygate', 'license.json');
+    expect(licenseCacheFile({ env })).toBe(file);
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ key: REPORT_KEY, productId: 'prod-report', tier: 'report', verifiedAt: NOW.toISOString(), valid: true });
+  });
+
+  it('activate pro, status, deactivate', async () => {
+    expect((await cli(['license', 'activate', PRO_KEY])).stdout).toContain('Activated Pro license ****PROK.');
+    const status = await cli(['license', 'status']);
+    expect(status.stdout).toContain('Tier: Pro');
+    expect(status.stdout).toContain('Subscription: active');
+    expect(status.stdout).not.toContain(PRO_KEY);
+    expect((await cli(['license', 'deactivate'])).stdout).toContain('Removed the stored license');
+    expect(await readLicenseCache({ env })).toBeUndefined();
+    expect((await cli(['license', 'status'])).stdout).toContain('License: none');
+  });
+
+  it('activate refuses refunded keys and stores nothing', async () => {
+    const result = await cli(['license', 'activate', REPORT_KEY], { fetch: gumroad({ 'prod-report': { [REPORT_KEY]: { refunded: true } } }) });
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('refunded');
+    expect(await readLicenseCache({ env })).toBeUndefined();
+  });
+
+  it('key masking never reveals more than four characters', () => {
+    expect(maskKey(REPORT_KEY)).toBe('****REPT');
+    expect(maskKey('short')).toBe('****');
+  });
+
+  it('config dir respects APPDATA on Windows and HOME otherwise', () => {
+    expect(licenseCacheFile({ env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' } as unknown as NodeJS.ProcessEnv, platform: 'win32' })).toContain(path.join('a11ygate', 'license.json'));
+    expect(licenseCacheFile({ env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' } as unknown as NodeJS.ProcessEnv, platform: 'win32' }).startsWith('C:\\Users\\u\\AppData\\Roaming')).toBe(true);
+    expect(licenseCacheFile({ env: { HOME: '/home/u' } as unknown as NodeJS.ProcessEnv, platform: 'linux' })).toBe(path.join('/home/u', '.config', 'a11ygate', 'license.json'));
+  });
+
+  it('a corrupt cache file reads as no license', async () => {
+    await mkdir(path.join(dir, 'a11ygate'), { recursive: true });
+    await writeFile(path.join(dir, 'a11ygate', 'license.json'), '{not json');
+    expect(await readLicenseCache({ env })).toBeUndefined();
+    expect(await resolveLicense({ env, config: LIVE, fetch: SELLER })).toEqual({ kind: 'none' });
+    const blocked = await cli(['report', 'pdf', 'scan.json']);
+    expect(blocked.code).toBe(2);
+    expect(blocked.stderr).toContain('No license is active');
+  });
+});
+
+describe('resolveLicense cache, grace and precedence', () => {
+  it('uses a cache younger than 24 h without a request', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * 60 * 60 * 1000).toISOString() }), { env });
+    const calls: Call[] = [];
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}, calls), now: () => NOW })).toMatchObject({ kind: 'entitled', tier: 'report' });
+    expect(calls).toEqual([]);
+  });
+
+  it('network error with a fresh (< 7 days) cache: grace', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 3 * DAY).toISOString() }), { env });
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}, [], 'network'), now: () => NOW })).toMatchObject({ kind: 'entitled', tier: 'report', offline: true });
+  });
+
+  it('network error with a stale (> 7 days) cache: not entitled', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 8 * DAY).toISOString() }), { env });
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}, [], 'network'), now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('older than 7 days') });
+  });
+
+  it('5xx with a stale cache is not entitled; 5xx with a fresh cache is grace', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}, [], '5xx'), now: () => NOW })).toMatchObject({ kind: 'entitled', offline: true });
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 10 * DAY).toISOString() }), { env });
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}, [], '5xx'), now: () => NOW })).toMatchObject({ kind: 'not-entitled' });
+  });
+
+  it('a hard 4xx (refunded) invalidates an expired cache immediately', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const result = await resolveLicense({ env, config: LIVE, fetch: gumroad({ 'prod-report': { [REPORT_KEY]: { refunded: true } } }), now: () => NOW });
+    expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('refunded') });
+    expect(await readLicenseCache({ env })).toMatchObject({ valid: false });
+  });
+
+  it('network error and never verified: not entitled with a clear reason', async () => {
+    const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: gumroad({}, [], 'network'), now: () => NOW });
+    expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('never been verified') });
+  });
+
+  it('A11YGATE_LICENSE_KEY wins over the stored key', async () => {
+    await writeLicenseCache(cacheRecord(), { env });
+    const calls: Call[] = [];
+    const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: PRO_KEY }, config: LIVE, fetch: gumroad({ 'prod-pro': { [PRO_KEY]: {} } }, calls), now: () => NOW });
+    expect(result).toMatchObject({ kind: 'entitled', tier: 'pro', source: 'env' });
+    expect(calls.map(c => c.params.get('license_key'))).toContain(PRO_KEY);
+    // The stored report license is left as it was.
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY });
+    const status = await cli(['license', 'status'], { env: { ...env, A11YGATE_LICENSE_KEY: PRO_KEY } });
+    expect(status.stdout).toContain('****PROK (A11YGATE_LICENSE_KEY)');
+  });
+
+  it('cancelled or failed Pro subscription is not entitled', async () => {
+    for (const purchase of [{ subscription_cancelled_at: '2026-11-01T00:00:00Z', subscription_ended_at: '2026-12-01T00:00:00Z' }, { subscription_failed_at: '2026-12-01T00:00:00Z' }]) {
+      const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: PRO_KEY }, config: LIVE, fetch: gumroad({ 'prod-pro': { [PRO_KEY]: purchase } }), now: () => NOW });
+      expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('subscription') });
+    }
+  });
+});
+
+describe('gating (configured products)', () => {
+  it('only report pdf, evidence pack, ci --projects and trend are gated', () => {
+    expect(gatedFeature(['report', 'pdf', 'x'])?.tier).toBe('report');
+    expect(gatedFeature(['evidence', 'pack', '--from', 'x'])?.tier).toBe('report');
+    expect(gatedFeature(['ci', '--projects', 'p.yml'])?.tier).toBe('pro');
+    expect(gatedFeature(['ci', '--projects=p.yml'])?.tier).toBe('pro');
+    expect(gatedFeature(['trend', 'dir'])?.tier).toBe('pro');
+    for (const free of [['report', 'x.json'], ['scan', 'http://localhost'], ['ci', '--current', 'a.json'], ['--current', 'a.json'], ['baseline', 'create'], ['review', 'x'], ['export', 'tickets', 'x'], ['estimate', 'x'], ['prospect', 'x'], ['doctor'], ['init'], ['config', 'validate'], ['report', 'pdf', '--help'], ['trend', '-h']]) {
+      expect(gatedFeature(free), free.join(' ')).toBeUndefined();
+    }
+  });
+
+  it('gated command without a license: exit 2 with tier, price, buy URL and activate hint', async () => {
+    const result = await cli(['report', 'pdf', 'scan.json']);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('needs the Full report tier ($19 one-time');
+    expect(result.stderr).toContain('Buy: https://seller.example/l/report');
+    expect(result.stderr).toContain('a11ygate license activate <key>');
+    expect(result.stderr).toContain(AUTOMATED_TESTING_DISCLAIMER);
+    expect(result.stderr).not.toMatch(/compliant|certified|guarantee|conformant/i);
+    const trend = await cli(['trend', 'packs']);
+    expect(trend.code).toBe(2);
+    expect(trend.stderr).toContain('needs the Pro tier ($9/month)');
+  });
+
+  it('report tier unlocks report pdf / evidence pack but not Pro commands', async () => {
+    await writeLicenseCache(cacheRecord(), { env });
+    expect(await checkEntitlement(['report', 'pdf', 'x'], { env, config: LIVE, now: () => NOW })).toEqual({ allowed: true });
+    expect(await checkEntitlement(['evidence', 'pack', '--from', 'x'], { env, config: LIVE, now: () => NOW })).toEqual({ allowed: true });
+    const blocked = await checkEntitlement(['trend', 'x'], { env, config: LIVE, now: () => NOW });
+    expect(blocked).toMatchObject({ allowed: false, message: expect.stringContaining('The active license is Full report.') });
+  });
+
+  it('pro tier unlocks everything gated', async () => {
+    await writeLicenseCache(cacheRecord({ key: PRO_KEY, tier: 'pro', productId: 'prod-pro' }), { env });
+    for (const argv of [['report', 'pdf', 'x'], ['evidence', 'pack'], ['ci', '--projects', 'p.yml'], ['trend', 'x']]) {
+      expect(await checkEntitlement(argv, { env, config: LIVE, now: () => NOW }), argv.join(' ')).toEqual({ allowed: true });
+    }
+  });
+
+  it('free commands are unaffected and never verify a license', async () => {
+    const calls: Call[] = [];
+    const result = await cli(['report', '--help'], { fetch: gumroad({}, calls) });
+    expect(result.code).toBe(0);
+    const gate = await cli(['--current', path.join(dir, 'missing.json')], { fetch: gumroad({}, calls) });
+    expect(gate.stderr).toContain('file not found');
+    expect(gate.stderr).not.toContain('license activate');
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('help and site', () => {
+  it('--help lists license and license --help prints the disclaimer', async () => {
+    expect(helpText()).toContain('a11ygate license activate <key> | status | deactivate');
+    const result = await cli(['license', '--help']);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('a11ygate license activate <key>');
+    expect(result.stdout).toContain(AUTOMATED_TESTING_DISCLAIMER);
+  });
+
+  it('pricing flag stays off by default', () => {
+    expect(parsePricingFlag({})).toBe(false);
+    expect(parsePricingFlag({ A11YGATE_PRICING_ENABLED: '1' })).toBe(true);
+  });
+
+  it('placeholder checkout URLs render disabled "coming soon" buttons, never a link', () => {
+    const html = renderToStaticMarkup(createElement(PaidTiers));
+    expect(html).toContain('Free');
+    expect(html).toContain('$19 one-time');
+    expect(html).toContain('$9 per month');
+    expect(html).toContain('<button type="button" disabled="">Buy Full report: coming soon</button>');
+    expect(html).toContain('<button type="button" disabled="">Buy Pro: coming soon</button>');
+    expect(html).not.toContain('REPLACE');
+    expect(html).not.toContain('<a ');
+    expect(html).toContain('a11ygate license activate &lt;key&gt;');
+    // The pricing page that hosts the tiers prints the disclaimer once.
+    const page = readFileSync('app/pricing/page.tsx', 'utf8');
+    expect(page).toContain('<PaidTiers />');
+    expect(page).toContain('{AUTOMATED_TESTING_DISCLAIMER}');
+  });
+
+  it('configured checkout URLs render buy links', () => {
+    const html = renderToStaticMarkup(createElement(PaidTiers, { tiers: displayTiers(LIVE) }));
+    expect(html).toContain('href="https://seller.example/l/report"');
+    expect(html).toContain('href="https://seller.example/l/pro"');
+    expect(html).not.toContain('disabled');
+  });
+});
