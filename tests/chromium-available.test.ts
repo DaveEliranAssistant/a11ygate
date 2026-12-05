@@ -11,7 +11,6 @@ const vitest = path.join(path.dirname(createRequire(import.meta.url).resolve('vi
 const gatedFiles = ['tests/optional-engines.test.ts', 'tests/report-html-v2.test.ts', 'tests/report-pdf.test.ts'];
 // GitHub Actions colours child Vitest output even with FORCE_COLOR=0 (tinyrainbow treats any FORCE_COLOR as "on"),
 // so the child also gets NO_COLOR=1 and every assertion runs on ANSI-stripped text.
-// eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
 const stripAnsi = (text: string): string => text.replace(ANSI, '');
 
