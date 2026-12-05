@@ -36,6 +36,11 @@ export const LICENSE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 /** When Gumroad cannot be reached (network error, timeout, 5xx), a cache younger than this is honoured. */
 export const LICENSE_OFFLINE_GRACE_DAYS = 7;
 export const LICENSE_OFFLINE_GRACE_MS = LICENSE_OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000;
+/** After a failed refresh (network error, timeout, 5xx) the grace cache is used without retrying for this long. */
+export const LICENSE_RETRY_BACKOFF_MS = 60 * 60 * 1000;
+/** A cancelled Pro subscription without subscription_ended_at stays active this long after cancelled_at. */
+export const LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
+export const LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1000;
 /** Timeout of one verify request. */
 export const LICENSE_VERIFY_TIMEOUT_MS = 5_000;
 

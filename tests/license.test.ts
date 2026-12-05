@@ -200,13 +200,55 @@ describe('Gumroad verification', () => {
     expect(await verifyLicense(REPORT_KEY, { fetch: gumroad({}, [], mode), config: LIVE })).toMatchObject({ kind: 'unavailable' });
   });
 
-  it('subscription state: cancelled (past), failed or ended is inactive; future cancellation is active', () => {
+  it('subscription state: failed is inactive at once; ended_at past is inactive; cancelled keeps the paid period', () => {
     const base = { cancelledAt: null, failedAt: null, endedAt: null };
     expect(subscriptionActive(base, NOW)).toBe(true);
     expect(subscriptionActive({ ...base, failedAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(false);
     expect(subscriptionActive({ ...base, endedAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(false);
-    expect(subscriptionActive({ ...base, cancelledAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(false);
+    // Cancelled with a future ended_at: active until ended_at.
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-11-20T00:00:00Z', endedAt: '2026-12-20T00:00:00Z' }, NOW)).toBe(true);
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-11-20T00:00:00Z', endedAt: '2026-12-20T00:00:00Z' }, new Date('2026-12-20T00:00:01Z'))).toBe(false);
+    // Cancelled in the past without ended_at: active until cancelled_at + 35 days (was: cut off at once).
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-12-01T00:00:00Z' }, NOW)).toBe(true);
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-11-01T00:00:00Z' }, new Date('2026-12-05T23:59:59Z'))).toBe(true);
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-11-01T00:00:00Z' }, new Date('2026-12-06T00:00:00Z'))).toBe(false);
     expect(subscriptionActive({ ...base, cancelledAt: '2026-12-20T00:00:00Z' }, NOW)).toBe(true);
+    // failed_at wins over a recent cancellation; unparseable dates are inactive.
+    expect(subscriptionActive({ ...base, cancelledAt: '2026-12-01T00:00:00Z', failedAt: '2026-12-02T00:00:00Z' }, NOW)).toBe(false);
+    expect(subscriptionActive({ ...base, cancelledAt: 'not a date' }, NOW)).toBe(false);
+  });
+
+  it('a refund on one product wins over an outage (503) on the other product', async () => {
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const product = new URLSearchParams(String(init?.body)).get('product_id');
+      return product === 'prod-report'
+        ? Response.json({ success: true, purchase: { refunded: true } })
+        : new Response('unavailable', { status: 503 });
+    }) as typeof fetch;
+    expect(await verifyLicense(REPORT_KEY, { fetch: fetchImpl, config: LIVE })).toEqual({ kind: 'invalid', reason: 'this purchase was refunded' });
+    // Same with the outage first (report 503, pro chargeback).
+    const reversed = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const product = new URLSearchParams(String(init?.body)).get('product_id');
+      return product === 'prod-pro'
+        ? Response.json({ success: true, purchase: { chargebacked: true } })
+        : new Response('unavailable', { status: 503 });
+    }) as typeof fetch;
+    expect(await verifyLicense(PRO_KEY, { fetch: reversed, config: LIVE })).toEqual({ kind: 'invalid', reason: 'this purchase was charged back' });
+    // A previously valid cache is cleared by the definitive answer, not kept through offline grace.
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const result = await resolveLicense({ env, config: LIVE, fetch: fetchImpl, now: () => NOW });
+    expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('refunded') });
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: false, invalidReason: 'this purchase was refunded' });
+  });
+
+  it('"unknown key" on one product plus an outage on the other stays unavailable', async () => {
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const product = new URLSearchParams(String(init?.body)).get('product_id');
+      return product === 'prod-report'
+        ? Response.json({ success: false }, { status: 404 })
+        : new Response('unavailable', { status: 503 });
+    }) as typeof fetch;
+    expect(await verifyLicense(PRO_KEY, { fetch: fetchImpl, config: LIVE })).toMatchObject({ kind: 'unavailable' });
   });
 });
 
@@ -238,6 +280,49 @@ describe('a11ygate license', () => {
     expect(result.code).toBe(2);
     expect(result.stderr).toContain('refunded');
     expect(await readLicenseCache({ env })).toBeUndefined();
+  });
+
+  it('reactivating a now-refunded key overwrites its previously valid cache', async () => {
+    expect((await cli(['license', 'activate', REPORT_KEY])).code).toBe(0);
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: true });
+    const later = new Date(NOW.getTime() + 60 * 1000);
+    const result = await cli(['license', 'activate', REPORT_KEY], { fetch: gumroad({ 'prod-report': { [REPORT_KEY]: { refunded: true } } }), now: later });
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('refunded');
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: false, invalidReason: 'this purchase was refunded' });
+    // Within the 24 h TTL the gate must not honour the old valid record.
+    const blocked = await cli(['report', 'pdf', 'scan.json'], { now: later });
+    expect(blocked.code).toBe(2);
+    expect(blocked.stderr).toContain('refunded');
+  });
+
+  it('activate, status and deactivate output always ends with the disclaimer (success and failure)', async () => {
+    const last = (text: string) => text.trimEnd().split('\n').at(-1);
+    const outputs = [
+      await cli(['license', 'activate', REPORT_KEY]),
+      await cli(['license', 'status']),
+      await cli(['license', 'deactivate']),
+      await cli(['license', 'deactivate']),
+      await cli(['license', 'status']),
+    ];
+    for (const result of outputs) {
+      expect(result.code).toBe(0);
+      expect(last(result.stdout)).toBe(AUTOMATED_TESTING_DISCLAIMER);
+    }
+    const failures = [
+      await cli(['license', 'activate', 'NOPE-NOPE-NOPE-NOPE']),
+      await cli(['license', 'activate', REPORT_KEY], { fetch: gumroad({}, [], 'network') }),
+      await cli(['license', 'activate']),
+      await cli(['license', 'bogus']),
+    ];
+    for (const result of failures) {
+      expect(result.code).toBe(2);
+      expect(last(result.stderr)).toBe(AUTOMATED_TESTING_DISCLAIMER);
+    }
+    const placeholder = await cli(['license', 'activate', REPORT_KEY], { config: PLACEHOLDERS });
+    expect(last(placeholder.stdout)).toBe(AUTOMATED_TESTING_DISCLAIMER);
+    const envOnly = await cli(['license', 'status'], { env: { ...env, A11YGATE_LICENSE_KEY: PRO_KEY } });
+    expect(last(envOnly.stdout)).toBe(AUTOMATED_TESTING_DISCLAIMER);
   });
 
   it('key masking never reveals more than four characters', () => {
@@ -292,6 +377,32 @@ describe('resolveLicense cache, grace and precedence', () => {
     const result = await resolveLicense({ env, config: LIVE, fetch: gumroad({ 'prod-report': { [REPORT_KEY]: { refunded: true } } }), now: () => NOW });
     expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('refunded') });
     expect(await readLicenseCache({ env })).toMatchObject({ valid: false });
+  });
+
+  it('after a failed refresh the grace cache is used without another request for 1 h, then retried', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const calls: Call[] = [];
+    const down = gumroad({}, calls, '5xx');
+    expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => NOW })).toMatchObject({ kind: 'entitled', offline: true });
+    expect(calls.length).toBeGreaterThan(0);
+    expect(await readLicenseCache({ env })).toMatchObject({ lastAttemptAt: NOW.toISOString(), verifiedAt: cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }).verifiedAt });
+    // Second invocation within the backoff: zero network calls, still entitled through grace.
+    calls.length = 0;
+    const soon = new Date(NOW.getTime() + 59 * 60 * 1000);
+    expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => soon })).toMatchObject({ kind: 'entitled', offline: true });
+    expect(calls).toEqual([]);
+    // Same through the CLI gate.
+    const viaCli = await cli(['report', 'pdf', '--out', 'x.pdf', 'missing.json'], { fetch: down, now: soon });
+    expect(viaCli.stderr).not.toContain('needs the');
+    expect(calls).toEqual([]);
+    // After the backoff the server is asked again; a recovered server clears lastAttemptAt.
+    const later = new Date(NOW.getTime() + 61 * 60 * 1000);
+    const upCalls: Call[] = [];
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({ 'prod-report': { [REPORT_KEY]: {} } }, upCalls), now: () => later })).toMatchObject({ kind: 'entitled', tier: 'report' });
+    expect(upCalls.length).toBe(1);
+    const refreshed = await readLicenseCache({ env });
+    expect(refreshed?.verifiedAt).toBe(later.toISOString());
+    expect(refreshed?.lastAttemptAt).toBeUndefined();
   });
 
   it('network error and never verified: not entitled with a clear reason', async () => {

@@ -128,8 +128,8 @@ The CLI and the web checker are free. Two optional paid tiers unlock extra expor
 - **Buy:** use the buy buttons on the pricing page (shown once pricing is enabled). Checkout and license keys are handled by Gumroad.
 - **Activate:** `a11ygate license activate <key>`, then check it with `a11ygate license status`. `a11ygate license deactivate` removes it from the machine.
 - **CI:** store the key as a secret and expose it as `A11YGATE_LICENSE_KEY`; it wins over a stored key. Keys are never printed in full.
-- **Offline:** a gated command re-checks the key at most once a day. If the license server cannot be reached, a successful check from the last 7 days is honoured.
-- **Refunds and cancellations:** a refunded or charged-back key stops working at the next check. A Pro subscription that is cancelled, failed or ended stops unlocking paid commands at the next check; the free commands keep working.
+- **Offline:** a gated command re-checks the key at most once a day. If the license server cannot be reached, a successful check from the last 7 days is honoured, and the server is asked again at most once an hour until it answers.
+- **Refunds and cancellations:** a refunded or charged-back key stops working at the next check. A Pro subscription with a failed payment stops unlocking paid commands at the next check. A cancelled Pro subscription keeps working until its end date (`subscription_ended_at`); if Gumroad reports no end date, it keeps working for 35 days after the cancellation, then stops. The free commands always keep working.
 
 A locked command exits 2 and names the tier, price, buy link and `a11ygate license activate <key>`. Technical details: [docs/licensing.md](docs/licensing.md).
 

@@ -12121,6 +12121,9 @@ var GUMROAD_VERIFY_URL = "https://api.gumroad.com/v2/licenses/verify";
 var LICENSE_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
 var LICENSE_OFFLINE_GRACE_DAYS = 7;
 var LICENSE_OFFLINE_GRACE_MS = LICENSE_OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1e3;
+var LICENSE_RETRY_BACKOFF_MS = 60 * 60 * 1e3;
+var LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
+var LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1e3;
 var LICENSE_VERIFY_TIMEOUT_MS = 5e3;
 var PLACEHOLDER4 = /REPLACE/i;
 function isPlaceholder(value) {
@@ -12154,7 +12157,7 @@ function licenseCacheFile(deps = {}) {
 }
 function isCache(value) {
   const v = value;
-  return !!v && typeof v === "object" && v.schemaVersion === 1 && typeof v.key === "string" && v.key !== "" && (v.tier === "report" || v.tier === "pro") && typeof v.productId === "string" && typeof v.valid === "boolean" && typeof v.verifiedAt === "string" && !Number.isNaN(Date.parse(v.verifiedAt)) && !!v.subscription && typeof v.subscription === "object";
+  return !!v && typeof v === "object" && v.schemaVersion === 1 && typeof v.key === "string" && v.key !== "" && (v.tier === "report" || v.tier === "pro") && typeof v.productId === "string" && typeof v.valid === "boolean" && typeof v.verifiedAt === "string" && !Number.isNaN(Date.parse(v.verifiedAt)) && !!v.subscription && typeof v.subscription === "object" && (v.lastAttemptAt === void 0 || typeof v.lastAttemptAt === "string");
 }
 async function readLicenseCache(deps = {}) {
   try {
@@ -12189,13 +12192,17 @@ function subscriptionOf(purchase) {
 }
 function subscriptionActive(sub, now) {
   if (sub.failedAt) return false;
-  if (sub.endedAt) return false;
+  if (sub.endedAt) {
+    const ended = Date.parse(sub.endedAt);
+    return !Number.isNaN(ended) && now.getTime() < ended;
+  }
   if (sub.cancelledAt) {
-    const at = Date.parse(sub.cancelledAt);
-    if (Number.isNaN(at) || at <= now.getTime()) return false;
+    const cancelled = Date.parse(sub.cancelledAt);
+    return !Number.isNaN(cancelled) && now.getTime() < cancelled + LICENSE_PRO_CANCEL_GRACE_MS;
   }
   return true;
 }
+var UNKNOWN_KEY = "this license key does not exist for this product";
 async function verifyProduct(key, productId, deps) {
   const doFetch = deps.fetch ?? globalThis.fetch;
   let response;
@@ -12217,29 +12224,35 @@ async function verifyProduct(key, productId, deps) {
   } catch {
     if (response.ok) return { status: "unavailable", reason: "the license server sent an unreadable answer" };
   }
-  if (!response.ok || body.success !== true) return { status: "invalid", reason: "this license key does not exist for this product" };
+  if (!response.ok || body.success !== true) return { status: "invalid", reason: UNKNOWN_KEY, definitive: false };
   const purchase = body.purchase ?? {};
-  if (purchase.refunded) return { status: "invalid", reason: "this purchase was refunded" };
-  if (purchase.chargebacked) return { status: "invalid", reason: "this purchase was charged back" };
+  if (purchase.refunded) return { status: "invalid", reason: "this purchase was refunded", definitive: true };
+  if (purchase.chargebacked) return { status: "invalid", reason: "this purchase was charged back", definitive: true };
   return { status: "ok", purchase };
 }
 async function verifyLicense(key, deps = {}) {
   const config2 = deps.config ?? TIERS_CONFIG;
   let unavailable;
-  let invalid;
+  let definitive;
   for (const id of ["report", "pro"]) {
     const tier = config2.tiers.find((t) => t.id === id);
     if (!tier) continue;
     const result = await verifyProduct(key.trim(), tier.gumroadProductId, deps);
     if (result.status === "ok") return { kind: "ok", tier: id, productId: tier.gumroadProductId, subscription: subscriptionOf(result.purchase) };
     if (result.status === "unavailable") unavailable ??= result.reason;
-    else if (!invalid || invalid.startsWith("this license key does not exist")) invalid = result.reason;
+    else if (result.definitive) definitive ??= result.reason;
   }
+  if (definitive) return { kind: "invalid", reason: definitive };
   if (unavailable) return { kind: "unavailable", reason: unavailable };
-  return { kind: "invalid", reason: invalid ?? "this license key does not exist for this product" };
+  return { kind: "invalid", reason: UNKNOWN_KEY };
 }
 function cacheFromVerify(key, result, now) {
   return { schemaVersion: 1, key: key.trim(), productId: result.productId, tier: result.tier, verifiedAt: now.toISOString(), valid: true, subscription: result.subscription };
+}
+function invalidatedCache(cache, reason, now) {
+  const { lastAttemptAt: _dropped, ...rest } = cache;
+  void _dropped;
+  return { ...rest, valid: false, invalidReason: reason, verifiedAt: now.toISOString() };
 }
 function effectiveTier(cache, now) {
   if (!cache.valid) return void 0;
@@ -12262,6 +12275,10 @@ async function resolveLicense(deps = {}) {
     return { kind: "not-entitled", key, source, reason: record.valid ? "the Pro subscription is cancelled, failed or ended" : record.invalidReason ?? "the license is not valid" };
   };
   if (cache && age >= 0 && age < LICENSE_CACHE_TTL_MS) return judge(cache);
+  const inGrace = !!cache && age >= 0 && age < LICENSE_OFFLINE_GRACE_MS;
+  const lastAttempt = cache?.lastAttemptAt ? Date.parse(cache.lastAttemptAt) : NaN;
+  const sinceAttempt = now.getTime() - lastAttempt;
+  if (cache && inGrace && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) return judge(cache, true);
   const result = await verifyLicense(key, deps);
   if (result.kind === "ok") {
     const record = cacheFromVerify(key, result, now);
@@ -12270,11 +12287,13 @@ async function resolveLicense(deps = {}) {
     return judge(record);
   }
   if (result.kind === "invalid") {
-    if (cache) await writeLicenseCache({ ...cache, valid: false, invalidReason: result.reason, verifiedAt: now.toISOString() }, deps).catch(() => {
+    if (cache) await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {
     });
     return { kind: "not-entitled", key, source, reason: result.reason };
   }
-  if (cache && age >= 0 && age < LICENSE_OFFLINE_GRACE_MS) return judge(cache, true);
+  if (cache) await writeLicenseCache({ ...cache, lastAttemptAt: now.toISOString() }, deps).catch(() => {
+  });
+  if (cache && inGrace) return judge(cache, true);
   return {
     kind: "not-entitled",
     key,
@@ -12301,6 +12320,11 @@ async function runLicense(argv2, io = {}) {
   const config2 = io.config ?? TIERS_CONFIG;
   const now = (io.now ?? (() => /* @__PURE__ */ new Date()))();
   const env = io.env ?? process.env;
+  const end = (out, code3) => {
+    out(`${AUTOMATED_TESTING_DISCLAIMER}
+`);
+    return code3;
+  };
   if (argv2.length === 0 || argv2.includes("--help") || argv2.includes("-h")) {
     (argv2.length === 0 ? stderr : stdout)(LICENSE_HELP);
     return argv2.length === 0 ? 2 : 0;
@@ -12310,11 +12334,11 @@ async function runLicense(argv2, io = {}) {
     const key = rest[0]?.trim();
     if (!key || rest.length > 1) {
       stderr("Usage: a11ygate license activate <key>\n");
-      return 2;
+      return end(stderr, 2);
     }
     if (!isConfigured(config2)) {
       stdout("Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n");
-      return 0;
+      return end(stdout, 0);
     }
     const result = await verifyLicense(key, io);
     if (result.kind === "ok") {
@@ -12326,12 +12350,16 @@ async function runLicense(argv2, io = {}) {
       if (!active) stdout("The Pro subscription is cancelled, failed or ended, so Pro commands stay locked.\n");
       stdout(`Stored in ${licenseCacheFile(io)}.
 `);
-      return 0;
+      return end(stdout, 0);
+    }
+    if (result.kind === "invalid") {
+      const stored = await readLicenseCache(io);
+      if (stored && stored.key === key) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
     }
     stderr(result.kind === "invalid" ? `License ${maskKey(key)} was not activated: ${result.reason}.
 ` : `License ${maskKey(key)} was not activated: ${result.reason}. Try again later.
 `);
-    return 2;
+    return end(stderr, 2);
   }
   if (command === "status") {
     const stored = await readLicenseCache(io);
@@ -12340,7 +12368,7 @@ async function runLicense(argv2, io = {}) {
 `);
     if (!envKey && !stored) {
       stdout("License: none. Run a11ygate license activate <key>.\n");
-      return 0;
+      return end(stdout, 0);
     }
     const key = envKey || stored?.key;
     stdout(`License: ${maskKey(key)} (${envKey ? "A11YGATE_LICENSE_KEY" : "stored"})
@@ -12348,7 +12376,7 @@ async function runLicense(argv2, io = {}) {
     const record = stored && stored.key === key ? stored : void 0;
     if (!record) {
       stdout("Not verified on this machine yet; the next paid command verifies it.\n");
-      return 0;
+      return end(stdout, 0);
     }
     const tier = effectiveTier(record, now);
     stdout(`Tier: ${tierName(record.tier, config2)}${tier ? "" : " (not active)"}
@@ -12359,17 +12387,19 @@ async function runLicense(argv2, io = {}) {
 `);
     stdout(`Last verified: ${record.verifiedAt}
 `);
-    return 0;
+    if (record.lastAttemptAt) stdout(`Last failed check: ${record.lastAttemptAt} (license server unavailable)
+`);
+    return end(stdout, 0);
   }
   if (command === "deactivate") {
     const removed = await removeLicenseCache(io);
     stdout(removed ? "Removed the stored license from this machine.\n" : "No stored license on this machine.\n");
     if (env.A11YGATE_LICENSE_KEY?.trim()) stdout("A11YGATE_LICENSE_KEY is still set in this environment.\n");
-    return 0;
+    return end(stdout, 0);
   }
   stderr(`Unknown license command "${command}". Use activate, status or deactivate.
 `);
-  return 2;
+  return end(stderr, 2);
 }
 
 // packages/cli/src/entitlements.ts

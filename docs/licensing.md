@@ -44,6 +44,7 @@ a11ygate license deactivate
 - `deactivate` removes the stored file. Gumroad has no public "release a seat" endpoint, so nothing is sent.
 - `A11YGATE_LICENSE_KEY` (for CI secrets) wins over the stored key. An environment-only key is verified on each gated run that has no matching cache and is not written to disk.
 - Keys are never printed in full: output shows `****` plus the last four characters.
+- The output of `activate`, `status` and `deactivate` (success and failure) ends with the standard disclaimer line.
 
 ## Verification
 
@@ -51,7 +52,16 @@ a11ygate license deactivate
 
 A key is **invalid** when `success` is false (unknown key, HTTP 404), or `purchase.refunded` or `purchase.chargebacked` is true. A hard 4xx answer invalidates a cached license immediately.
 
-A Pro key is **active** unless `subscription_failed_at` is set, `subscription_ended_at` is set, or `subscription_cancelled_at` is set and is now or in the past. This is the conservative reading: a cancellation dated in the future (end of the paid period) stays active until that date; a cancellation without a future date locks Pro at once. A lapsed Pro key also stops unlocking the Full report commands.
+A Pro key's subscription rule (`subscriptionActive()` in `packages/cli/src/license.ts`):
+
+- `subscription_failed_at` set (payment failed): **inactive at once**.
+- `subscription_ended_at` set: active until that time, inactive from then on.
+- `subscription_cancelled_at` set and no `subscription_ended_at`: the buyer keeps the period already paid for, so the key stays active until `subscription_cancelled_at` + 35 days (`LICENSE_PRO_CANCEL_GRACE_DAYS`, longer than one monthly period), then inactive.
+- An unparseable date counts as inactive.
+
+A lapsed Pro key also stops unlocking the Full report commands.
+
+A key is checked against both products. A definitive negative from one product (`success: true` but refunded or charged back) wins over an outage on the other: the key is invalid and a previously valid cache for it is overwritten as invalid. An outage counts as "license server unavailable" only when no product gave a definitive answer. Re-running `a11ygate license activate` on a key that is now refunded also overwrites its previously valid cache.
 
 ## Cache, TTL and offline grace
 
@@ -59,6 +69,7 @@ The cache file is `$XDG_CONFIG_HOME/a11ygate/license.json`, `%APPDATA%\a11ygate\
 
 - A gated command re-verifies at most once every 24 hours (`LICENSE_CACHE_TTL_MS`).
 - If Gumroad cannot be reached (network error, timeout or HTTP 5xx), a successful check younger than 7 days (`LICENSE_OFFLINE_GRACE_DAYS`) is honoured. Older, or never verified on this machine: the command is refused with the reason.
+- A failed refresh is recorded as `lastAttemptAt` in the cache file. While the grace cache is in use, Gumroad is asked again at most once per hour (`LICENSE_RETRY_BACKOFF_MS`); invocations in between make no network call. A successful check clears `lastAttemptAt`. Once the grace period is over, every gated run retries, because the command is refused anyway.
 - Free commands never read the cache or call the network.
 
 Constants live in `packages/cli/src/license-config.ts`; the gate is `packages/cli/src/entitlements.ts`, the only place that decides whether a command is paid.
