@@ -3,7 +3,6 @@ import type { NextConfig } from 'next';
 const isDev = process.env.NODE_ENV !== 'production';
 
 function contentSecurityPolicy(): string {
-  // Production analytics loads /_vercel/insights/script.js and posts to /_vercel/insights on this origin.
   // The debug script on va.vercel-scripts.com is used only by next dev.
   const scriptSrc = [
     "'self'",
