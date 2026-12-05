@@ -1,3 +1,4 @@
+import { chromiumAvailable } from './chromium-available';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -6,7 +7,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { runBaseline } from '@/packages/cli/src/baseline';
@@ -213,7 +213,7 @@ describe.skipIf(!hasBash)('job run commands executed by bash with the CLI in-pro
   });
 });
 
-const hasChromium = (() => { try { return existsSync(chromium.executablePath()); } catch { return false; } })();
+const hasChromium = chromiumAvailable(import.meta.url);
 const hasCurl = spawnSync('curl', ['--version']).status === 0;
 
 describe.skipIf(!hasChromium || !hasBash || !hasCurl)('job run commands executed by bash against the loopback fixture', () => {

@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, expect, test } from '@playwright/test';
-import { pdfInfo } from '../tests/pdf-info';
+import { pdfInfo, rejoinLigatures } from '../tests/pdf-info';
 import {
   evidencePackHostProblems, fileHostProblems, htmlFragmentProblems, isScannedOk, markdownFragmentProblems, readZipEntries, textHostProblems,
 } from '../tests/sample-hosts';
@@ -32,8 +32,6 @@ const SAMPLE_FILES = [
 const PNGS = SAMPLE_FILES.filter((f) => f.endsWith('.png'));
 const PDFS = ['prospect-summary.pdf', 'pilot-results.pdf', 'quote-sample.pdf'];
 const banned = /fixes everything|\bcompliant\b|\bcertified\b|\bguarantees?\b|\bconformant\b|lawsuit-proof/i;
-// For human-readable stored expectations only; comparisons use squeeze().
-const rejoinLigatures = (text: string) => text.replace(/ (ffi|ffl|ff|fi|fl) /g, '$1');
 const squeeze = (text: string) => text.replace(/\s+/g, '');
 const reEscape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Footer printed on every page by build-samples.mjs (whitespace removed).

@@ -1,5 +1,5 @@
+import { chromiumAvailable } from './chromium-available';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Socket } from 'node:net';
 import { chromium, type Browser, type BrowserContext } from 'playwright';
@@ -13,7 +13,7 @@ const bad = '<!doctype html><html><head><title>Local BAD fixture</title></head><
 // not available in unit-test CI. The same live-engine checks run in
 // e2e/scan.spec.ts after browsers are installed. Skip here when the
 // executable is missing rather than failing the unit job.
-const hasChromium = existsSync(chromium.executablePath());
+const hasChromium = chromiumAvailable(import.meta.url);
 
 describe.skipIf(!hasChromium)('optional engines against an offline local BAD fixture', () => {
   let browser: Browser;

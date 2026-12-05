@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { chromiumAvailable } from './chromium-available';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -224,7 +225,7 @@ describe('print and colour', () => {
 // Dogfood: run axe-core (the same engine and tags `a11ygate scan` uses) against the
 // generated report, in light and dark schemes. CI runs `npm test` before
 // `npx playwright install`, so this is skipped when Chromium is missing.
-const hasChromium = existsSync(chromium.executablePath());
+const hasChromium = chromiumAvailable(import.meta.url);
 
 describe.skipIf(!hasChromium)('dogfood: the v2 report scans clean with axe-core', () => {
   const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');

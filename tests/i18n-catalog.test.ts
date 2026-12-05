@@ -1,9 +1,10 @@
+import { chromiumAvailable } from './chromium-available';
 /**
  * A11Y-R58: report strings come from the message catalog (locales/en.json).
  * (a) template lint, (b) en output unchanged, (c) RTL pseudo-locale scans clean
  * with axe and sets dir=rtl, (d) every catalog key is used and none is missing.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -354,7 +355,7 @@ describe('(c) RTL pseudo-locale', () => {
     expect(decided).toContain(`<p lang="en" dir="ltr">${AUTOMATED_TESTING_DISCLAIMER}</p>\n</section>`);
   });
 
-  const hasChromium = existsSync(chromium.executablePath());
+  const hasChromium = chromiumAvailable(import.meta.url);
   it.skipIf(!hasChromium).each(PSEUDO_REPORT_LANGS)('%s report scans clean with axe-core (light and dark)', async (lang) => {
     const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
     const browser = await chromium.launch();

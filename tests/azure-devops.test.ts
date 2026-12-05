@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { chromiumAvailable } from './chromium-available';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -6,7 +7,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { runEvidence } from '@/packages/cli/src/evidence';
@@ -182,7 +182,7 @@ describe('template step scripts executed in-process (no drift, no network)', () 
   });
 });
 
-const hasChromium = (() => { try { return existsSync(chromium.executablePath()); } catch { return false; } })();
+const hasChromium = chromiumAvailable(import.meta.url);
 
 describe.skipIf(!hasChromium)('template step scripts executed by a real shell against the loopback fixture', () => {
   it('fails on serious, passes on none, and packs evidence', async () => {

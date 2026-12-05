@@ -5,15 +5,13 @@ import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import pricing from '../config/pricing.json';
 import { AUTOMATED_TESTING_DISCLAIMER } from '../lib/copy';
-import { pdfInfo } from '../tests/pdf-info';
+import { pdfInfo, rejoinLigatures } from '../tests/pdf-info';
 import { serveFixture } from './scan-server';
 
 const repoRoot = path.resolve(__dirname, '..');
 const cli = path.join(repoRoot, 'packages/cli/dist/cli.mjs');
 const run = promisify(execFile);
 const banned = /fixes everything|\bcompliant\b|\bcertified\b|\bguarantees?\b|\bconformant\b|lawsuit-proof/i;
-// pdf.js on Linux runners returns ligature glyphs as separate items ("certi fi cation"); rejoin them before matching.
-const rejoinLigatures = (text: string) => text.replace(/ (ffi|ffl|ff|fi|fl) /g, '$1');
 
 test('pilot report compares three local scan packs and prints the results and draft quote', async ({}, testInfo) => {
   test.setTimeout(120_000);

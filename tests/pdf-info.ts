@@ -42,3 +42,8 @@ export async function pdfInfo(bytes: Uint8Array) {
   await doc.destroy();
   return { pages, info: meta.info as Record<string, unknown>, markInfo, outline };
 }
+
+/** Rejoin ligatures that pdf.js can extract as separate items, such as "certi fi cation". */
+export function rejoinLigatures(text: string): string {
+  return text.replace(/ (ffi|ffl|ff|fi|fl) /g, '$1');
+}

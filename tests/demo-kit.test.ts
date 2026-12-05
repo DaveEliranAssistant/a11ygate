@@ -1,11 +1,10 @@
+import { chromiumAvailable } from './chromium-available';
 // A11Y-R68: the 10-minute demo kit. Runs `node scripts/demo.mjs --ci` against the local fixture app
 // (127.0.0.1, ephemeral port; no other host) and checks the demo copy for claims and the disclaimer.
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 
@@ -66,7 +65,7 @@ describe('demo kit copy (A11Y-R68)', () => {
   });
 });
 
-describe.skipIf(!existsSync(chromium.executablePath()))('scripted demo run (A11Y-R68)', () => {
+describe.skipIf(!chromiumAvailable(import.meta.url))('scripted demo run (A11Y-R68)', () => {
   it('(a, d) runs offline on the local fixture: exit 1 -> 0 -> 0 -> 1, exactly one new finding, under 3 minutes', async () => {
     const { stdout, code } = await new Promise<{ stdout: string; code: number }>((resolve) => {
       execFile(process.execPath, [path.join(repoRoot, 'scripts/demo.mjs'), '--ci'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 170_000 },

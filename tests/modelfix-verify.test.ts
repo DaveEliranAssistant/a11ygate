@@ -1,9 +1,9 @@
+import { chromiumAvailable } from './chromium-available';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { chromium } from 'playwright';
 import type { FixFinding, SourceFile } from '@/lib/fix';
 import {
   applyDrafts,
@@ -40,7 +40,7 @@ const ROUTES = ['index.html'];
 const TIMEOUT = 90_000;
 // CI runs `npm test` before `npx playwright install`. Browser-backed cases
 // also run in e2e/modelfix-verify.spec.ts after Chromium is available.
-const hasChromium = existsSync(chromium.executablePath());
+const hasChromium = chromiumAvailable(import.meta.url);
 
 const NOTE_LINE = 10;
 const UPLOAD_LINE = 11;

@@ -1,4 +1,3 @@
-import { pdfInfo } from './pdf-info';
 /**
  * A11Y-R53: `a11ygate report pdf` prints report v2 to PDF with the local Chromium.
  * (a) the extracted PDF text has the disclaimer on every page plus the cover fields;
@@ -6,7 +5,7 @@ import { pdfInfo } from './pdf-info';
  * (c) the PDF source HTML scans clean with A11yGate's axe setup (dogfood);
  * (d) PDF title and language metadata are set and the PDF is tagged.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -14,42 +13,15 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
-import { AXE_TAGS, buildScanReport, type ScanReport } from '@/lib/scan/report';
+import { AXE_TAGS } from '@/lib/scan/report';
 import { pdfFooterTemplate, pdfSourceHtml, tocEntries } from '@/lib/scan/report-pdf';
 import { scanHtmlV2 } from '@/lib/scan/report-html-v2';
 import { namedDestinationPages } from '@/lib/scan/pdf-dests';
 import { parseReportPdfArgs, runReportPdf } from '@/packages/cli/src/report-pdf';
 import { run } from '@/packages/cli/src/run';
-import type { AxeResults } from '@/lib/types';
-
-const ORIGIN = 'https://site.test';
-const COMMIT = '0123456789abcdef0123456789abcdef01234567';
-type Violation = AxeResults['violations'][number];
-const v = (id: string, impact: Violation['impact'], tags: string[], help: string, targets: string[]): Violation => ({
-  id, impact, tags, help, helpUrl: `https://dequeuniversity.com/rules/axe/4.14/${id}`, nodes: targets.map((t) => ({ target: [t], html: `<${t}>` })),
-});
-const IMAGE_ALT = v('image-alt', 'critical', ['wcag2a', 'wcag111'], 'Images must have alternative text', ['img']);
-const CONTRAST = v('color-contrast', 'serious', ['wcag2aa', 'wcag143'], 'Elements must meet minimum color contrast ratio thresholds', ['p.faint', 'a.nav']);
-const REGION = v('region', 'moderate', ['best-practice'], 'All page content should be contained by landmarks', ['div', 'section.hero', 'footer']);
-const LABEL = v('label', 'critical', ['wcag2a', 'wcag412'], 'Form elements must have labels', ['input#q']);
-
-function page(p: string, violations: Violation[]) {
-  const url = `${ORIGIN}${p}`;
-  return { url, finalUrl: url, status: 200, scanStatus: 'complete' as const, result: { url, timestamp: '2026-11-14T10:00:00.000Z', testEngine: { version: '4.14.0' }, violations, toolOptions: {}, scanConfig: {}, scanStatus: 'complete' } as AxeResults };
-}
-
-/** Fixture: 6 pages, 4 rules, one failed page and one robots-skipped link. */
-function fixture(): ScanReport {
-  const pages = [
-    page('/', [IMAGE_ALT, REGION, CONTRAST]), page('/about', [CONTRAST, REGION]), page('/contact', [REGION, LABEL]),
-    page('/shop', [IMAGE_ALT, CONTRAST, REGION]), page('/shop/cart', [LABEL, REGION]), page('/help', []),
-  ];
-  return buildScanReport({
-    crawl: { pages: [...pages, { url: `${ORIGIN}/gone`, finalUrl: `${ORIGIN}/gone`, status: 404, scanStatus: 'failed', error: 'HTTP 404' }], skipped: [{ url: `${ORIGIN}/private/`, reason: 'robots' }] },
-    version: '0.2.0', scannedAt: '2026-11-14T10:00:00.000Z', startUrl: `${ORIGIN}/`, failOn: 'serious',
-    maxPages: 20, delayMs: 1000, userAgent: 'A11yGate/test', robotsNote: 'robots.txt honoured.',
-  });
-}
+import { chromiumAvailable } from './chromium-available';
+import { pdfInfo, rejoinLigatures } from './pdf-info';
+import { COMMIT, reportPdfFixture as fixture } from './report-pdf-fixture';
 
 describe('report pdf source and arguments (no browser)', () => {
   it('replaces the v2 header with a cover and TOC, keeps the rest of report v2', () => {
@@ -89,9 +61,7 @@ describe('report pdf source and arguments (no browser)', () => {
   });
 });
 
-const hasChromium = (() => { try { return existsSync(chromium.executablePath()); } catch { return false; } })();
-
-describe.skipIf(!hasChromium)('a11ygate report pdf with the local Chromium', () => {
+describe.skipIf(!chromiumAvailable(import.meta.url))('a11ygate report pdf with the local Chromium', () => {
   let dir: string;
   let bytes: Buffer;
   let info: Awaited<ReturnType<typeof pdfInfo>>;
@@ -108,6 +78,7 @@ describe.skipIf(!hasChromium)('a11ygate report pdf with the local Chromium', () 
     expect(out).toContain(AUTOMATED_TESTING_DISCLAIMER);
     bytes = await readFile(path.join(dir, 'report.pdf'));
     info = await pdfInfo(bytes);
+    info.pages = info.pages.map(rejoinLigatures);
   }, 120_000);
 
   afterAll(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });

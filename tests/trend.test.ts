@@ -1,3 +1,4 @@
+import { chromiumAvailable } from './chromium-available';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -267,7 +268,7 @@ describe('a11ygate trend', () => {
 
 // Dogfood: axe-core with the same tags `a11ygate scan` uses, light and dark.
 // Skipped when Chromium is not installed (CI runs npm test before playwright install).
-const hasChromium = existsSync(chromium.executablePath());
+const hasChromium = chromiumAvailable(import.meta.url);
 
 describe.skipIf(!hasChromium)('dogfood: the trend report scans clean with axe-core', () => {
   const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
