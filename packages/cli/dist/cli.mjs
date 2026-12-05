@@ -7141,6 +7141,10 @@ var SECRET_PATTERNS = [
 function isTextPath(path24) {
   return /\.(json|md|html|xml|sarif|txt)$/i.test(path24);
 }
+function valueLooksSecret(value, envValues) {
+  if (SECRET_PATTERNS.some(([, pattern]) => pattern.test(value))) return true;
+  return envValues.some((secret) => secret.length > 0 && (value === secret || secret.length >= 8 && value.includes(secret)));
+}
 function findSecret(files, envValues) {
   for (const file of files) {
     const text = Buffer.from(file.data).toString(isTextPath(file.path) ? "utf8" : "latin1");
@@ -7408,7 +7412,7 @@ async function defaultGitCommitMeta(cwd, sha) {
   return meta;
 }
 function isSafeBranchName(name) {
-  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\]/.test(name) && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-");
+  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\]/.test(name) && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".lock"));
 }
 function ciBranchFromEnv(env) {
   const value = (key) => env[key] ?? "";
@@ -7421,7 +7425,8 @@ function ciBranchFromEnv(env) {
     value("BRANCH_NAME").replace(/^origin\//, ""),
     value("GIT_BRANCH").replace(/^origin\//, "")
   ];
-  return candidates.find((candidate) => candidate && isSafeBranchName(candidate));
+  const secrets = secretEnvValues(env, 1);
+  return candidates.find((candidate) => candidate && isSafeBranchName(candidate) && !valueLooksSecret(candidate, secrets));
 }
 function defaultGitHead(cwd) {
   return new Promise((resolve) => {

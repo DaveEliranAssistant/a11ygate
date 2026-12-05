@@ -274,6 +274,35 @@ describe('a11ygate evidence pack', () => {
       for (const bad of ['', 'a..b', 'a//b', 'trail/', '-flag', 'tab\there']) expect(isSafeBranchName(bad)).toBe(false);
     });
 
+    it('rejects . and .. path segments but accepts normal branch names', () => {
+      for (const good of ['feat/x', 'release/1.2', 'main', 'v1.2.3']) expect(isSafeBranchName(good), good).toBe(true);
+      for (const bad of ['feat/./x', './x', 'x/.', '.', '..', 'feat/../x', 'feat/.hidden', 'feat/x.lock']) expect(isSafeBranchName(bad), bad).toBe(false);
+      expect(ciBranchFromEnv({ GITHUB_HEAD_REF: 'feat/./x', GITHUB_REF_NAME: 'feat/x' })).toBe('feat/x');
+    });
+
+    it('never records a CI branch that holds a secret env value or looks like a credential', async () => {
+      const secret = 'ci-branch-secret-value-1234';
+      expect(await commitFor({ committedAt }, { DEPLOY_TOKEN: secret, GITHUB_HEAD_REF: secret })).toEqual({ sha: SHA, source: 'git', committedAt });
+      expect(ciBranchFromEnv({ DEPLOY_TOKEN: secret, GITHUB_HEAD_REF: `feat/${secret}`, GITHUB_REF_NAME: 'main' })).toBe('main');
+      expect(ciBranchFromEnv({ API_KEY: 'short', BRANCH_NAME: 'short' })).toBeUndefined();
+      expect(ciBranchFromEnv({ GITHUB_HEAD_REF: `ghp_${'a'.repeat(36)}` })).toBeUndefined();
+      expect(ciBranchFromEnv({ GIT_BRANCH: `feat/sk-${'b'.repeat(24)}` })).toBeUndefined();
+      await commitFor({ committedAt }, { DEPLOY_TOKEN: secret, GITHUB_HEAD_REF: secret });
+      expect((await entries()).get('manifest.json')!.toString('utf8')).not.toContain(secret);
+    });
+
+    it('the known-limits A11Y-R48 bullet describes the CI env fallback (A11Y-R91)', async () => {
+      const limits = await readFile(new URL('../docs/known-limits.md', import.meta.url), 'utf8');
+      const bullet = limits.split('\n').find((line) => line.includes('commit.branch') && line.includes('A11Y-R48'));
+      expect(bullet).toBeDefined();
+      expect(bullet).toContain('A11Y-R91');
+      expect(bullet).toContain('falls back to the CI environment');
+      for (const key of ['GITHUB_HEAD_REF', 'GITHUB_REF_NAME', 'CI_COMMIT_REF_NAME', 'CI_COMMIT_BRANCH', 'BUILD_SOURCEBRANCHNAME', 'BRANCH_NAME', 'GIT_BRANCH']) expect(bullet).toContain(key);
+      expect(bullet).toContain('secret');
+      expect(bullet).not.toContain('from git only');
+      expect(limits).not.toContain('Detached CI checkouts record no `commit.branch`');
+    });
+
     it('keeps committedAt and the unavailable-SHA behaviour unchanged', async () => {
       expect(await commitFor({ committedAt: 'yesterday' }, { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: SHA, source: 'git', branch: 'feat/x' });
       expect(await commitFor({ committedAt, branch: 'nope' }, { GITHUB_HEAD_REF: 'feat/x' }, null)).toEqual({ sha: null, source: 'unavailable', note: COMMIT_UNAVAILABLE_NOTE });

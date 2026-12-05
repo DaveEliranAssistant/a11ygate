@@ -2,7 +2,7 @@ import { AuthRedactor } from '@/lib/scan/redact';
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { buildEvidencePack, COMMIT_UNAVAILABLE_NOTE, PILOT_EVIDENCE_FILE, secretEnvValues, type CommitInfo, type EnvLike, type PackInputFile } from '@/lib/evidence/pack';
+import { buildEvidencePack, COMMIT_UNAVAILABLE_NOTE, PILOT_EVIDENCE_FILE, secretEnvValues, valueLooksSecret, type CommitInfo, type EnvLike, type PackInputFile } from '@/lib/evidence/pack';
 
 export type EvidenceIo = {
   cwd?: string;
@@ -106,13 +106,15 @@ export async function defaultGitCommitMeta(cwd: string, sha: string): Promise<Gi
 
 /**
  * A branch name safe to record: 1–255 chars, no whitespace, NUL or control characters, no `..`,
- * no backslash, and no leading, trailing or doubled `/` (so it cannot read as a path).
+ * no backslash, no leading, trailing or doubled `/`, and no path segment that is `.`, starts with
+ * `.` or ends in `.lock` (so it cannot read as a path; git rejects these too).
  */
 export function isSafeBranchName(name: string): boolean {
   return name.length > 0 && name.length <= 255
     && !/[\s\0\x00-\x1f\x7f\\]/.test(name)
     && !name.includes('..') && !name.includes('//')
-    && !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-');
+    && !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-')
+    && name.split('/').every((segment) => segment !== '.' && !segment.startsWith('.') && !segment.endsWith('.lock'));
 }
 
 /**
@@ -120,7 +122,7 @@ export function isSafeBranchName(name: string): boolean {
  * Order: GitHub (GITHUB_HEAD_REF on pull_request, then GITHUB_REF_NAME unless the ref is a tag),
  * GitLab (CI_COMMIT_REF_NAME unless a tag pipeline, then CI_COMMIT_BRANCH), Azure
  * (BUILD_SOURCEBRANCHNAME), Jenkins (BRANCH_NAME, then GIT_BRANCH; a leading `origin/` is
- * stripped). Empty or unsafe values are skipped. Returns undefined when none applies.
+ * stripped). Empty, unsafe or secret-looking values are skipped. Returns undefined when none applies.
  */
 export function ciBranchFromEnv(env: EnvLike): string | undefined {
   const value = (key: string) => env[key] ?? '';
@@ -133,7 +135,10 @@ export function ciBranchFromEnv(env: EnvLike): string | undefined {
     value('BRANCH_NAME').replace(/^origin\//, ''),
     value('GIT_BRANCH').replace(/^origin\//, ''),
   ];
-  return candidates.find((candidate) => candidate && isSafeBranchName(candidate));
+  // The manifest is written after the pack's credential scan, so never record a value that looks
+  // like a credential or holds a secret environment value.
+  const secrets = secretEnvValues(env, 1);
+  return candidates.find((candidate) => candidate && isSafeBranchName(candidate) && !valueLooksSecret(candidate, secrets));
 }
 
 export function defaultGitHead(cwd: string): Promise<string | null> {

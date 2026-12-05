@@ -137,6 +137,15 @@ function isTextPath(path: string): boolean {
 }
 
 /** Returns the first problem as "<file>: <kind>" without echoing the matched value. */
+/**
+ * True when a short metadata value (for example a CI branch name) matches a credential pattern,
+ * equals a secret environment value, or contains one of at least 8 characters.
+ */
+export function valueLooksSecret(value: string, envValues: readonly string[]): boolean {
+  if (SECRET_PATTERNS.some(([, pattern]) => pattern.test(value))) return true;
+  return envValues.some((secret) => secret.length > 0 && (value === secret || (secret.length >= 8 && value.includes(secret))));
+}
+
 export function findSecret(files: readonly { path: string; data: Uint8Array }[], envValues: readonly string[]): string | null {
   for (const file of files) {
     const text = Buffer.from(file.data).toString(isTextPath(file.path) ? 'utf8' : 'latin1');
