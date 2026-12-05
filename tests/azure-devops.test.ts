@@ -13,6 +13,7 @@ import { runEvidence } from '@/packages/cli/src/evidence';
 import { runScan } from '@/packages/cli/src/scan';
 import { minimalResult } from './helpers';
 import { blockNetwork } from './network-guard';
+import { seedProLicense } from './license-fixture';
 
 // Task names and inputs were authored from Microsoft's task reference pages, cited in the template:
 //   https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-node-v1
@@ -201,7 +202,7 @@ describe.skipIf(!hasChromium)('template step scripts executed by a real shell ag
     });
     const cwd = await mkdtemp(path.join(tmpdir(), 'a11ygate-azure-shell-'));
     const sh = (script: string) => new Promise<number | null>((resolve, reject) => {
-      const child = spawn('/bin/sh', ['-c', script], { cwd, stdio: 'ignore', env: { ...process.env, npm_config_offline: 'true', npm_config_update_notifier: 'false' } });
+      const child = spawn('/bin/sh', ['-c', script], { cwd, stdio: 'ignore', env: { ...process.env, ...seedProLicense(cwd), npm_config_offline: 'true', npm_config_update_notifier: 'false' } });
       child.once('error', reject);
       child.once('exit', resolve);
     });

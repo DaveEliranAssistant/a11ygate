@@ -12121,7 +12121,7 @@ var GUMROAD_VERIFY_URL = "https://api.gumroad.com/v2/licenses/verify";
 var LICENSE_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
 var LICENSE_OFFLINE_GRACE_DAYS = 7;
 var LICENSE_OFFLINE_GRACE_MS = LICENSE_OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1e3;
-var LICENSE_RETRY_BACKOFF_MS = 60 * 60 * 1e3;
+var LICENSE_RETRY_BACKOFF_MS = LICENSE_CACHE_TTL_MS;
 var LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
 var LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1e3;
 var LICENSE_VERIFY_TIMEOUT_MS = 5e3;
@@ -12159,13 +12159,22 @@ function isCache(value) {
   const v = value;
   return !!v && typeof v === "object" && v.schemaVersion === 1 && typeof v.key === "string" && v.key !== "" && (v.tier === "report" || v.tier === "pro") && typeof v.productId === "string" && typeof v.valid === "boolean" && typeof v.verifiedAt === "string" && !Number.isNaN(Date.parse(v.verifiedAt)) && !!v.subscription && typeof v.subscription === "object" && (v.lastAttemptAt === void 0 || typeof v.lastAttemptAt === "string");
 }
-async function readLicenseCache(deps = {}) {
+async function readLicenseCacheRaw(deps) {
+  let raw2;
   try {
-    const parsed = JSON.parse(await readFile11(licenseCacheFile(deps), "utf8"));
-    return isCache(parsed) ? parsed : void 0;
+    raw2 = await readFile11(licenseCacheFile(deps), "utf8");
   } catch {
-    return void 0;
+    return { raw: void 0, cache: void 0 };
   }
+  try {
+    const parsed = JSON.parse(raw2);
+    return { raw: raw2, cache: isCache(parsed) ? parsed : void 0 };
+  } catch {
+    return { raw: raw2, cache: void 0 };
+  }
+}
+async function readLicenseCache(deps = {}) {
+  return (await readLicenseCacheRaw(deps)).cache;
 }
 async function writeLicenseCache(cache, deps = {}) {
   const file = licenseCacheFile(deps);
@@ -12269,43 +12278,70 @@ function effectiveTier(cache, now) {
 async function resolveLicense(deps = {}) {
   const env = deps.env ?? process.env;
   const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
-  const stored = await readLicenseCache(deps);
+  const { raw: startRaw, cache: stored } = await readLicenseCacheRaw(deps);
   const envKey = env.A11YGATE_LICENSE_KEY?.trim();
   const key = envKey || stored?.key;
   if (!key) return { kind: "none" };
   const source = envKey ? "env" : "stored";
   const cache = stored && stored.key === key ? stored : void 0;
   const age = cache ? now.getTime() - Date.parse(cache.verifiedAt) : Infinity;
-  const judge = (record, offline) => {
+  const judgeFor = (licenseKey, src, record, offline) => {
     const tier = effectiveTier(record, now);
-    if (tier) return { kind: "entitled", tier, key, source, ...offline ? { offline } : {} };
-    return { kind: "not-entitled", key, source, reason: record.valid ? "the Pro subscription is cancelled, failed or ended" : record.invalidReason ?? "the license is not valid" };
+    if (tier) return { kind: "entitled", tier, key: licenseKey, source: src, ...offline ? { offline } : {} };
+    return { kind: "not-entitled", key: licenseKey, source: src, reason: record.valid ? "the Pro subscription is cancelled, failed or ended" : record.invalidReason ?? "the license is not valid" };
+  };
+  const judge = (record, offline) => judgeFor(key, source, record, offline);
+  const staleReason = (reason) => `${reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days`;
+  const writeIfUnchanged = async (record) => {
+    const current = await readLicenseCacheRaw(deps);
+    if (current.raw === startRaw) {
+      await writeLicenseCache(record, deps).catch(() => {
+      });
+      return void 0;
+    }
+    const onDisk = current.cache;
+    if (!onDisk || envKey && onDisk.key !== envKey) {
+      return envKey ? void 0 : { kind: "none" };
+    }
+    const diskAge = now.getTime() - Date.parse(onDisk.verifiedAt);
+    if (diskAge >= 0 && diskAge < LICENSE_CACHE_TTL_MS) return judgeFor(onDisk.key, source, onDisk);
+    if (diskAge >= 0 && diskAge < LICENSE_OFFLINE_GRACE_MS) return judgeFor(onDisk.key, source, onDisk, true);
+    return { kind: "not-entitled", key: onDisk.key, source, reason: staleReason("the stored license changed during the check") };
   };
   if (cache && age >= 0 && age < LICENSE_CACHE_TTL_MS) return judge(cache);
   const inGrace = !!cache && age >= 0 && age < LICENSE_OFFLINE_GRACE_MS;
   const lastAttempt = cache?.lastAttemptAt ? Date.parse(cache.lastAttemptAt) : NaN;
   const sinceAttempt = now.getTime() - lastAttempt;
-  if (cache && inGrace && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) return judge(cache, true);
+  if (cache && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) {
+    if (inGrace) return judge(cache, true);
+    return { kind: "not-entitled", key, source, reason: staleReason(`the license server was unavailable at the last check (${cache.lastAttemptAt}; the next check is at most once per 24 hours, or run a11ygate license activate <key>)`) };
+  }
   const result = await verifyLicense(key, { ...deps, knownProductId: cache?.productId });
   if (result.kind === "ok") {
     const record = cacheFromVerify(key, result, now);
-    if (source === "stored" || cache) await writeLicenseCache(record, deps).catch(() => {
-    });
+    if (source === "stored" || cache) {
+      const changed = await writeIfUnchanged(record);
+      if (changed) return changed;
+    }
     return judge(record);
   }
   if (result.kind === "invalid") {
-    if (cache) await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {
-    });
+    if (cache) {
+      const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
+      if (changed && source === "stored") return changed;
+    }
     return { kind: "not-entitled", key, source, reason: result.reason };
   }
-  if (cache) await writeLicenseCache({ ...cache, lastAttemptAt: now.toISOString() }, deps).catch(() => {
-  });
+  if (cache) {
+    const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
+    if (changed && source === "stored") return changed;
+  }
   if (cache && inGrace) return judge(cache, true);
   return {
     kind: "not-entitled",
     key,
     source,
-    reason: cache ? `${result.reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days` : `${result.reason} and this key has never been verified on this machine`
+    reason: cache ? staleReason(result.reason) : `${result.reason} and this key has never been verified on this machine`
   };
 }
 var LICENSE_HELP = `Usage:

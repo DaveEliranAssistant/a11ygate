@@ -85,14 +85,25 @@ function isCache(value: unknown): value is LicenseCache {
     && (v.lastAttemptAt === undefined || typeof v.lastAttemptAt === 'string');
 }
 
+/** Raw cache file text (undefined when missing or unreadable) plus the parsed record, if valid. */
+async function readLicenseCacheRaw(deps: LicenseDeps): Promise<{ raw: string | undefined; cache: LicenseCache | undefined }> {
+  let raw: string;
+  try {
+    raw = await readFile(licenseCacheFile(deps), 'utf8');
+  } catch {
+    return { raw: undefined, cache: undefined };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return { raw, cache: isCache(parsed) ? parsed : undefined };
+  } catch {
+    return { raw, cache: undefined };
+  }
+}
+
 /** Missing, unreadable or corrupt cache files read as "no cache" (never a crash). */
 export async function readLicenseCache(deps: LicenseDeps = {}): Promise<LicenseCache | undefined> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(licenseCacheFile(deps), 'utf8'));
-    return isCache(parsed) ? parsed : undefined;
-  } catch {
-    return undefined;
-  }
+  return (await readLicenseCacheRaw(deps)).cache;
 }
 
 export async function writeLicenseCache(cache: LicenseCache, deps: LicenseDeps = {}): Promise<void> {
@@ -243,12 +254,18 @@ export type ResolvedLicense =
 /**
  * The single license lookup for gated commands. Env A11YGATE_LICENSE_KEY wins over the stored key.
  * Re-verifies at most once per LICENSE_CACHE_TTL_MS; honours a cache younger than the offline grace
- * when the server is unavailable. A stored key's cache is updated; an env-only key is not written to disk.
+ * when the server is unavailable; after a failed refresh it does not ask again for LICENSE_RETRY_BACKOFF_MS.
+ * A stored key's cache is updated; an env-only key is not written to disk.
+ *
+ * Every write is conditional: just before writing, the cache file is re-read and the write happens only
+ * if the file still holds exactly the bytes read at the start. If `license deactivate` removed it, or
+ * another process wrote a newer record while the verify request was in flight, nothing is written and
+ * the result is judged from the current file instead (see docs/licensing.md for the remaining window).
  */
 export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLicense> {
   const env = deps.env ?? process.env;
   const now = (deps.now ?? (() => new Date()))();
-  const stored = await readLicenseCache(deps);
+  const { raw: startRaw, cache: stored } = await readLicenseCacheRaw(deps);
   const envKey = env.A11YGATE_LICENSE_KEY?.trim();
   const key = envKey || stored?.key;
   if (!key) return { kind: 'none' };
@@ -256,38 +273,71 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
   const cache = stored && stored.key === key ? stored : undefined;
   const age = cache ? now.getTime() - Date.parse(cache.verifiedAt) : Infinity;
 
-  const judge = (record: LicenseCache, offline?: boolean): ResolvedLicense => {
+  const judgeFor = (licenseKey: string, src: 'env' | 'stored', record: LicenseCache, offline?: boolean): ResolvedLicense => {
     const tier = effectiveTier(record, now);
-    if (tier) return { kind: 'entitled', tier, key, source, ...(offline ? { offline } : {}) };
-    return { kind: 'not-entitled', key, source, reason: record.valid ? 'the Pro subscription is cancelled, failed or ended' : (record.invalidReason ?? 'the license is not valid') };
+    if (tier) return { kind: 'entitled', tier, key: licenseKey, source: src, ...(offline ? { offline } : {}) };
+    return { kind: 'not-entitled', key: licenseKey, source: src, reason: record.valid ? 'the Pro subscription is cancelled, failed or ended' : (record.invalidReason ?? 'the license is not valid') };
+  };
+  const judge = (record: LicenseCache, offline?: boolean): ResolvedLicense => judgeFor(key, source, record, offline);
+  const staleReason = (reason: string) => `${reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days`;
+
+  /**
+   * Writes `record` only if the cache file still holds what was read at the start. Returns undefined when
+   * written; otherwise the verdict from the current on-disk state (no network call).
+   */
+  const writeIfUnchanged = async (record: LicenseCache): Promise<ResolvedLicense | undefined> => {
+    const current = await readLicenseCacheRaw(deps);
+    if (current.raw === startRaw) {
+      await writeLicenseCache(record, deps).catch(() => {});
+      return undefined;
+    }
+    const onDisk = current.cache;
+    if (!onDisk || (envKey && onDisk.key !== envKey)) {
+      // Deactivated (or replaced by another key) while verifying. An env key is judged by the fresh answer.
+      return envKey ? undefined : { kind: 'none' };
+    }
+    const diskAge = now.getTime() - Date.parse(onDisk.verifiedAt);
+    if (diskAge >= 0 && diskAge < LICENSE_CACHE_TTL_MS) return judgeFor(onDisk.key, source, onDisk);
+    if (diskAge >= 0 && diskAge < LICENSE_OFFLINE_GRACE_MS) return judgeFor(onDisk.key, source, onDisk, true);
+    return { kind: 'not-entitled', key: onDisk.key, source, reason: staleReason('the stored license changed during the check') };
   };
 
   if (cache && age >= 0 && age < LICENSE_CACHE_TTL_MS) return judge(cache);
 
-  // Offline backoff: while the grace cache is in use, retry a failed refresh at most once per
-  // LICENSE_RETRY_BACKOFF_MS (no network call in between).
+  // Retry backoff: after a failed refresh, gated commands do not ask Gumroad again for
+  // LICENSE_RETRY_BACKOFF_MS (24 h), whether the offline grace still applies or not.
   const inGrace = !!cache && age >= 0 && age < LICENSE_OFFLINE_GRACE_MS;
   const lastAttempt = cache?.lastAttemptAt ? Date.parse(cache.lastAttemptAt) : NaN;
   const sinceAttempt = now.getTime() - lastAttempt;
-  if (cache && inGrace && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) return judge(cache, true);
+  if (cache && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) {
+    if (inGrace) return judge(cache, true);
+    return { kind: 'not-entitled', key, source, reason: staleReason(`the license server was unavailable at the last check (${cache.lastAttemptAt}; the next check is at most once per 24 hours, or run a11ygate license activate <key>)`) };
+  }
 
   const result = await verifyLicense(key, { ...deps, knownProductId: cache?.productId });
   if (result.kind === 'ok') {
     const record = cacheFromVerify(key, result, now);
-    if (source === 'stored' || cache) await writeLicenseCache(record, deps).catch(() => {});
+    if (source === 'stored' || cache) {
+      const changed = await writeIfUnchanged(record);
+      if (changed) return changed;
+    }
     return judge(record);
   }
   if (result.kind === 'invalid') {
-    if (cache) await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {});
+    if (cache) {
+      const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
+      if (changed && source === 'stored') return changed;
+    }
     return { kind: 'not-entitled', key, source, reason: result.reason };
   }
-  if (cache) await writeLicenseCache({ ...cache, lastAttemptAt: now.toISOString() }, deps).catch(() => {});
+  if (cache) {
+    const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
+    if (changed && source === 'stored') return changed;
+  }
   if (cache && inGrace) return judge(cache, true);
   return {
     kind: 'not-entitled', key, source,
-    reason: cache
-      ? `${result.reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days`
-      : `${result.reason} and this key has never been verified on this machine`,
+    reason: cache ? staleReason(result.reason) : `${result.reason} and this key has never been verified on this machine`,
   };
 }
 

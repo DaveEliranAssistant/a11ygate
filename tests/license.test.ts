@@ -92,16 +92,24 @@ const cacheRecord = (over: Partial<LicenseCache> = {}): LicenseCache => ({
   subscription: { cancelledAt: null, failedAt: null, endedAt: null }, ...over,
 });
 
-describe('shipped config: real products, enforcement switch off (A11Y-R99)', () => {
-  it('ships the real Gumroad products with enforcementEnabled=false, so enforcement is off', () => {
+describe('shipped config shape (A11Y-R99)', () => {
+  // Values are read FROM config/pricing-tiers.json; flipping enforcementEnabled or replacing the products
+  // must not need a test edit. Tests that depend on enforcement inject their own config.
+  it('each tier has a real product id, an https checkout URL and the approved price', () => {
     expect(TIERS_CONFIG.currency).toBe('USD');
-    expect(TIERS_CONFIG.tiers.map(t => [t.id, t.priceUsd, t.billing, t.gumroadProductId, t.checkoutUrl])).toEqual([
-      ['report', 19, 'one-time', 'L6clEPfSDNShq_aniVUD-w==', 'https://eliranbardavid.gumroad.com/l/fxxzo'],
-      ['pro', 9, 'monthly', 'njEC1JGbe5gAo8tW52tilA==', 'https://eliranbardavid.gumroad.com/l/sgxicw'],
+    expect(TIERS_CONFIG.tiers.map(t => [t.id, t.priceUsd, t.billing])).toEqual([
+      ['report', 19, 'one-time'],
+      ['pro', 9, 'monthly'],
     ]);
-    expect(TIERS_CONFIG.enforcementEnabled).toBe(false);
+    for (const tier of TIERS_CONFIG.tiers) {
+      expect(tier.gumroadProductId.trim(), tier.id).not.toBe('');
+      expect(tier.gumroadProductId, tier.id).not.toMatch(/REPLACE/i);
+      expect(new URL(tier.checkoutUrl).protocol, tier.id).toBe('https:');
+      expect(tier.checkoutUrl, tier.id).not.toMatch(/REPLACE/i);
+    }
+    expect(typeof TIERS_CONFIG.enforcementEnabled).toBe('boolean');
     expect(isConfigured()).toBe(true);
-    expect(isEnforced()).toBe(false);
+    expect(isEnforced()).toBe(TIERS_CONFIG.enforcementEnabled === true);
   });
 
   it('enforcement needs real ids AND enforcementEnabled === true', () => {
@@ -118,10 +126,10 @@ describe('shipped config: real products, enforcement switch off (A11Y-R99)', () 
   it('real ids with enforcementEnabled=false: every gated command stays free, no license lookup', async () => {
     const calls: Call[] = [];
     for (const argv of [['report', 'pdf', 'x.json'], ['evidence', 'pack'], ['ci', '--projects', 'p.yml'], ['trend', 'packs']]) {
-      expect(await checkEntitlement(argv, { env, fetch: gumroad({}, calls) }), argv.join(' ')).toEqual({ allowed: true });
+      expect(await checkEntitlement(argv, { env, config: { ...TIERS_CONFIG, enforcementEnabled: false }, fetch: gumroad({}, calls) }), argv.join(' ')).toEqual({ allowed: true });
       expect(await checkEntitlement(argv, { env, config: { ...LIVE, enforcementEnabled: false }, fetch: gumroad({}, calls) })).toEqual({ allowed: true });
     }
-    const result = await cli(['report', 'pdf', path.join(dir, 'missing.json')], { config: TIERS_CONFIG, fetch: gumroad({}, calls) });
+    const result = await cli(['report', 'pdf', path.join(dir, 'missing.json')], { config: { ...TIERS_CONFIG, enforcementEnabled: false }, fetch: gumroad({}, calls) });
     expect(result.stderr).not.toContain('license activate');
     expect(calls).toEqual([]);
   });
@@ -452,30 +460,65 @@ describe('resolveLicense cache, grace and precedence', () => {
     expect(await readLicenseCache({ env })).toMatchObject({ valid: false });
   });
 
-  it('after a failed refresh the grace cache is used without another request for 1 h, then retried', async () => {
-    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+  it('after a failed refresh the grace cache is used without another request for 24 h, then retried once', async () => {
+    // Spec: re-verify at most once per 24 h. (The previous assertion expected a retry after 1 h, which was the defect.)
+    const verifiedAt = new Date(NOW.getTime() - 2 * DAY).toISOString();
+    await writeLicenseCache(cacheRecord({ verifiedAt }), { env });
     const calls: Call[] = [];
     const down = gumroad({}, calls, '5xx');
     expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => NOW })).toMatchObject({ kind: 'entitled', offline: true });
     expect(calls.length).toBeGreaterThan(0);
-    expect(await readLicenseCache({ env })).toMatchObject({ lastAttemptAt: NOW.toISOString(), verifiedAt: cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }).verifiedAt });
-    // Second invocation within the backoff: zero network calls, still entitled through grace.
-    calls.length = 0;
-    const soon = new Date(NOW.getTime() + 59 * 60 * 1000);
-    expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => soon })).toMatchObject({ kind: 'entitled', offline: true });
-    expect(calls).toEqual([]);
+    expect(await readLicenseCache({ env })).toMatchObject({ lastAttemptAt: NOW.toISOString(), verifiedAt });
+    // +1 h, +12 h, +23 h 59 min: zero network calls, still entitled through grace.
+    for (const offset of [60 * 60 * 1000, 12 * 60 * 60 * 1000, DAY - 60 * 1000]) {
+      calls.length = 0;
+      const at = new Date(NOW.getTime() + offset);
+      expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => at })).toMatchObject({ kind: 'entitled', offline: true });
+      expect(calls, `offset ${offset}`).toEqual([]);
+    }
     // Same through the CLI gate.
-    const viaCli = await cli(['report', 'pdf', '--out', 'x.pdf', 'missing.json'], { fetch: down, now: soon });
+    const viaCli = await cli(['report', 'pdf', '--out', 'x.pdf', 'missing.json'], { fetch: down, now: new Date(NOW.getTime() + 60 * 60 * 1000) });
     expect(viaCli.stderr).not.toContain('needs the');
     expect(calls).toEqual([]);
-    // After the backoff the server is asked again; a recovered server clears lastAttemptAt.
-    const later = new Date(NOW.getTime() + 61 * 60 * 1000);
+    // At +24 h the server is asked again (exactly one request); a recovered server clears lastAttemptAt.
+    const later = new Date(NOW.getTime() + DAY);
     const upCalls: Call[] = [];
     expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({ 'prod-report': { [REPORT_KEY]: {} } }, upCalls), now: () => later })).toMatchObject({ kind: 'entitled', tier: 'report' });
     expect(upCalls.length).toBe(1);
     const refreshed = await readLicenseCache({ env });
     expect(refreshed?.verifiedAt).toBe(later.toISOString());
     expect(refreshed?.lastAttemptAt).toBeUndefined();
+  });
+
+  it('after the grace expired, a failed refresh is also retried at most once per 24 h (not entitled meanwhile)', async () => {
+    const verifiedAt = new Date(NOW.getTime() - 10 * DAY).toISOString();
+    await writeLicenseCache(cacheRecord({ verifiedAt }), { env });
+    const calls: Call[] = [];
+    const down = gumroad({}, calls, 'network');
+    expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('older than 7 days') });
+    expect(calls.length).toBeGreaterThan(0);
+    expect(await readLicenseCache({ env })).toMatchObject({ lastAttemptAt: NOW.toISOString(), verifiedAt });
+    for (const offset of [60 * 60 * 1000, 12 * 60 * 60 * 1000, DAY - 60 * 1000]) {
+      calls.length = 0;
+      const at = new Date(NOW.getTime() + offset);
+      expect(await resolveLicense({ env, config: LIVE, fetch: down, now: () => at })).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('older than 7 days') });
+      expect(calls, `offset ${offset}`).toEqual([]);
+    }
+    const blocked = await cli(['report', 'pdf', 'scan.json'], { fetch: down, now: new Date(NOW.getTime() + 60 * 60 * 1000) });
+    expect(blocked.code).toBe(2);
+    expect(blocked.stderr).toContain('license server was unavailable at the last check');
+    expect(calls).toEqual([]);
+    // At +24 h exactly one request (the report product answers, so the pro product is not asked).
+    const upCalls: Call[] = [];
+    const later = new Date(NOW.getTime() + DAY);
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({ 'prod-report': { [REPORT_KEY]: {} } }, upCalls), now: () => later })).toMatchObject({ kind: 'entitled', tier: 'report' });
+    expect(upCalls.length).toBe(1);
+    // An explicit activate always verifies, even inside the backoff.
+    await writeLicenseCache(cacheRecord({ verifiedAt, lastAttemptAt: NOW.toISOString() }), { env });
+    const activateCalls: Call[] = [];
+    const activated = await cli(['license', 'activate', REPORT_KEY], { fetch: gumroad({ 'prod-report': { [REPORT_KEY]: {} } }, activateCalls), now: new Date(NOW.getTime() + 60 * 60 * 1000) });
+    expect(activated.code).toBe(0);
+    expect(activateCalls).toHaveLength(1);
   });
 
   it('network error and never verified: not entitled with a clear reason', async () => {
@@ -500,6 +543,62 @@ describe('resolveLicense cache, grace and precedence', () => {
       const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: PRO_KEY }, config: LIVE, fetch: gumroad({ 'prod-pro': { [PRO_KEY]: purchase } }), now: () => NOW });
       expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('subscription') });
     }
+  });
+});
+
+describe('resolveLicense never overwrites a newer cache state (A11Y-R99)', () => {
+  /** A fake Gumroad whose answer is held until `release` is called. */
+  function heldGumroad(answer: () => Response) {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let started!: () => void;
+    const inFlight = new Promise<void>(resolve => { started = resolve; });
+    const calls: Call[] = [];
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), params: new URLSearchParams(String(init?.body)) });
+      started();
+      await gate;
+      return answer();
+    }) as typeof fetch;
+    return { fetchFn, release, inFlight, calls };
+  }
+
+  const answers: Array<[string, () => Response]> = [
+    ['200 valid', () => Response.json({ success: true, purchase: { refunded: false, chargebacked: false } })],
+    ['503', () => new Response('unavailable', { status: 503 })],
+    ['404 invalid', () => Response.json({ success: false, message: 'That license does not exist for the provided product.' }, { status: 404 })],
+  ];
+
+  it.each(answers)('deactivate during an in-flight verify wins (%s)', async (_label, answer) => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const held = heldGumroad(answer);
+    const pending = resolveLicense({ env, config: LIVE, fetch: held.fetchFn, now: () => NOW });
+    await held.inFlight;
+    const out = await cli(['license', 'deactivate']);
+    expect(out.stdout).toContain('Removed the stored license');
+    held.release();
+    expect(await pending).toEqual({ kind: 'none' });
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}), now: () => NOW })).toEqual({ kind: 'none' });
+  });
+
+  it.each(answers)('a newer record written during verify is not overwritten (%s)', async (_label, answer) => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const held = heldGumroad(answer);
+    const pending = resolveLicense({ env, config: LIVE, fetch: held.fetchFn, now: () => NOW });
+    await held.inFlight;
+    // Another process revoked the key meanwhile (newer record).
+    const newer = cacheRecord({ verifiedAt: new Date(NOW.getTime() - 60 * 1000).toISOString(), valid: false, invalidReason: 'this purchase was refunded' });
+    await writeLicenseCache(newer, { env });
+    held.release();
+    expect(await pending).toMatchObject({ kind: 'not-entitled', reason: 'this purchase was refunded' });
+    expect(await readLicenseCache({ env })).toEqual(newer);
+  });
+
+  it('an env-only key with no cache is still never written to disk', async () => {
+    const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: SELLER, now: () => NOW });
+    expect(result).toMatchObject({ kind: 'entitled', source: 'env' });
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
   });
 });
 
@@ -568,13 +667,12 @@ describe('help and site', () => {
     expect(parsePricingFlag({ A11YGATE_PRICING_ENABLED: '1' })).toBe(true);
   });
 
-  it('the shipped config renders real Gumroad buy links', () => {
+  it('the shipped config renders its Gumroad buy links', () => {
     const html = renderToStaticMarkup(createElement(PaidTiers));
     expect(html).toContain('Free');
     expect(html).toContain('$19 one-time');
     expect(html).toContain('$9 per month');
-    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/fxxzo"');
-    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/sgxicw"');
+    for (const tier of TIERS_CONFIG.tiers) expect(html).toContain(`href="${tier.checkoutUrl}"`);
     expect(html).not.toContain('coming soon');
     expect(html).toContain('a11ygate license activate &lt;key&gt;');
     // The pricing page that hosts the tiers prints the disclaimer once.

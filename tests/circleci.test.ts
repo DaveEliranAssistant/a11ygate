@@ -14,6 +14,7 @@ import { runEvidence } from '@/packages/cli/src/evidence';
 import { runScan } from '@/packages/cli/src/scan';
 import { minimalResult } from './helpers';
 import { blockNetwork } from './network-guard';
+import { seedProLicense } from './license-fixture';
 
 // Keys and parameter types were authored from CircleCI's configuration reference, cited in the config:
 //   https://circleci.com/docs/reference/configuration-reference/
@@ -147,7 +148,7 @@ function bash(script: string, cwd: string, env: Record<string, string> = {}, pre
   return new Promise<number | null>((resolve, reject) => {
     const child = spawn('/bin/bash', ['-eo', 'pipefail', '-c', `${prelude}\n${script}`], {
       cwd, stdio: 'ignore',
-      env: { ...process.env, CIRCLE_SHA1: SHA, npm_config_offline: 'true', npm_config_update_notifier: 'false', ...env },
+      env: { ...process.env, ...seedProLicense(cwd), CIRCLE_SHA1: SHA, npm_config_offline: 'true', npm_config_update_notifier: 'false', ...env },
     });
     child.once('error', reject);
     child.once('exit', resolve);

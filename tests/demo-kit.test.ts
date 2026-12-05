@@ -2,11 +2,13 @@ import { chromiumAvailable } from './chromium-available';
 // A11Y-R68: the 10-minute demo kit. Runs `node scripts/demo.mjs --ci` against the local fixture app
 // (127.0.0.1, ephemeral port; no other host) and checks the demo copy for claims and the disclaimer.
 import { execFile } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
+import { seedProLicense } from './license-fixture';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string) => readFile(path.join(repoRoot, rel), 'utf8');
@@ -67,10 +69,12 @@ describe('demo kit copy (A11Y-R68)', () => {
 
 describe.skipIf(!chromiumAvailable(import.meta.url))('scripted demo run (A11Y-R68)', () => {
   it('(a, d) runs offline on the local fixture: exit 1 -> 0 -> 0 -> 1, exactly one new finding, under 3 minutes', async () => {
+    // The demo runs gated commands through the bundled CLI; a seeded license keeps it independent of enforcementEnabled.
+    const licenseDir = await mkdtemp(path.join(os.tmpdir(), 'a11ygate-demo-license-'));
     const { stdout, code } = await new Promise<{ stdout: string; code: number }>((resolve) => {
-      execFile(process.execPath, [path.join(repoRoot, 'scripts/demo.mjs'), '--ci'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 170_000 },
+      execFile(process.execPath, [path.join(repoRoot, 'scripts/demo.mjs'), '--ci'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 170_000, env: { ...process.env, ...seedProLicense(licenseDir) } },
         (error, out) => resolve({ stdout: out, code: error ? (typeof error.code === 'number' ? error.code : 2) : 0 }));
-    });
+    }).finally(() => rm(licenseDir, { recursive: true, force: true }));
     const line = stdout.split('\n').find((l) => l.startsWith('DEMO_SUMMARY '));
     expect(line, stdout).toBeDefined();
     const summary = JSON.parse((line as string).slice('DEMO_SUMMARY '.length)) as Summary;

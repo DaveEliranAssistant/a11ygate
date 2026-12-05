@@ -36,8 +36,12 @@ export const LICENSE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 /** When Gumroad cannot be reached (network error, timeout, 5xx), a cache younger than this is honoured. */
 export const LICENSE_OFFLINE_GRACE_DAYS = 7;
 export const LICENSE_OFFLINE_GRACE_MS = LICENSE_OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000;
-/** After a failed refresh (network error, timeout, 5xx) the grace cache is used without retrying for this long. */
-export const LICENSE_RETRY_BACKOFF_MS = 60 * 60 * 1000;
+/**
+ * After a failed refresh (network error, timeout, 5xx) gated commands do not ask Gumroad again for this
+ * long, both inside the offline grace (entitled offline) and after it (not entitled). An explicit
+ * `a11ygate license activate <key>` always verifies, so that is how a user forces a re-check.
+ */
+export const LICENSE_RETRY_BACKOFF_MS = LICENSE_CACHE_TTL_MS;
 /** A cancelled Pro subscription without subscription_ended_at stays active this long after cancelled_at. */
 export const LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
 export const LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1000;

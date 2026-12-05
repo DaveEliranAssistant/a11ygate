@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { readZip } from '../lib/evidence/zip';
+import { seedProLicense } from '../tests/license-fixture';
 import { serveAuthFixture } from './auth-server';
 
 const root = path.resolve(__dirname, '..');
@@ -17,7 +18,7 @@ let fixture: Awaited<ReturnType<typeof serveAuthFixture>>;
 
 function run(args: string[], extra: Record<string, string> = {}) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, ...args], { cwd: root, env: { ...process.env, ...extra } });
+    const child = spawn(process.execPath, [cli, ...args], { cwd: root, env: { ...process.env, ...seedProLicense(dir), ...extra } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
