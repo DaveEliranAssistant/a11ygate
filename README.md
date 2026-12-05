@@ -8,7 +8,7 @@ The scan tool runs in the browser at [https://a11ygate.vercel.app](https://a11yg
 
 **Informational only. Not legal advice. Not a certification of EAA compliance.** Automated checks cover only part of WCAG; this is evidence, not certification.
 
-Contents: [5-minute quickstart](#5-minute-quickstart) · [Features](#features) · [CI matrix](#ci-matrix) · [Troubleshooting](#troubleshooting) · [What A11yGate does not do](#what-a11ygate-does-not-do) · [Pilot](#pilot) · [Known limits](docs/known-limits.md) · [Docs index](docs/README.md) · [Reference](#web-app)
+Contents: [5-minute quickstart](#5-minute-quickstart) · [Add the gate to your CI](#add-the-gate-to-your-ci) · [Features](#features) · [CI matrix](#ci-matrix) · [Troubleshooting](#troubleshooting) · [What A11yGate does not do](#what-a11ygate-does-not-do) · [Pilot](#pilot) · [Known limits](docs/known-limits.md) · [Docs index](docs/README.md) · [Reference](#web-app)
 
 Every code block in this README is included from a file that a test runs or checks; [`tests/readme-docs.test.ts`](tests/readme-docs.test.ts) fails on drift.
 
@@ -36,7 +36,21 @@ npx a11ygate --current fixtures/demo-shop-current.json --baseline fixtures/demo-
 npx a11ygate --current fixtures/demo-shop-current.json --baseline a11y/baseline.json # exit 0
 ```
 
-Next, point `--current` at your own axe JSON. One way to produce it is a Playwright test with `@axe-core/playwright` that writes one file per page (see [Produce axe JSON](#produce-axe-json)). Then pick your CI from the matrix below.
+These axe-JSON gate commands also work with the published `0.1.0` CLI. Next, point `--current` at your own axe JSON. One way to produce it is a Playwright test with `@axe-core/playwright` that writes one file per page (see [Produce axe JSON](#produce-axe-json)).
+
+## Add the gate to your CI
+
+npm `latest` still serves `0.1.0`, which supports the axe-JSON gate above. The `init` and `doctor` commands need the pilot build because `0.2.0` is not published to npm.
+
+1. In your project root, verify the commit-pinned `0.2.0` tarball you received with `shasum -a 256 -c SHA256SUMS`. Use the install command in the accompanying `INSTALL.md` to install the local `.tgz` and its Playwright dependencies, then run `npx playwright install chromium`. See [pilot quickstart step 1](docs/pilot/quickstart.md#1-install-the-tarball-you-received-5-minutes). Eliran prepares the bundle with `npm run pilot:bundle` from a reviewed commit. See the [owner runbook](docs/pilot/owner-runbook.md#3-kickoff).
+2. From your project root, run the command for your CI in an interactive terminal. Append `--pilot` to generate the pilot kickoff files and success criteria.
+   - `npx --no-install a11ygate init --target github` ([GitHub Actions guide](docs/integrations/github-action.md))
+   - `npx --no-install a11ygate init --target jenkins` ([Jenkins guide](docs/integrations/jenkins.md))
+   - `npx --no-install a11ygate init --target gitlab` ([GitLab guide](integrations/gitlab/README.md))
+   - `npx --no-install a11ygate init --target azure-devops` ([Azure DevOps guide](docs/integrations/azure-devops.md))
+3. Run `npx --no-install a11ygate doctor` to check the setup. Keep the tarball available at the path recorded in your lockfile so CI can install it.
+
+Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## Features
 
@@ -220,7 +234,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ### Live-site scan
 
-The source build also has `a11ygate scan <url>`. It loads one page, or with `--crawl [n]` up to 20 same-origin pages, in headless Chromium and runs axe-core. It writes JSON, Markdown and HTML reports grouped by WCAG criterion and severity, and exits 1 when a finding meets `--fail-on` (default `serious`). It needs the optional peers `playwright` and `@axe-core/playwright`. The JSON report is also valid `--current` input for the gate. Only scan sites you own or are authorized to test. Page analysis is read-only; [explicit authentication](docs/authenticated-pages.md) supports test accounts through storage state, a login script, or environment-referenced cookies/headers. The scanner honours robots.txt, paces page loads, and identifies itself as A11yGate. Automated testing only. Details are in `packages/cli/README.md`.
+The CLI built from this checkout also has `a11ygate scan <url>`. It loads one page, or with `--crawl [n]` up to 20 same-origin pages, in headless Chromium and runs axe-core. It writes JSON, Markdown and HTML reports grouped by WCAG criterion and severity, and exits 1 when a finding meets `--fail-on` (default `serious`). It needs the optional peers `playwright` and `@axe-core/playwright`. The JSON report is also valid `--current` input for the gate. Only scan sites you own or are authorized to test. Page analysis is read-only; [explicit authentication](docs/authenticated-pages.md) supports test accounts through storage state, a login script, or environment-referenced cookies/headers. The scanner honours robots.txt, paces page loads, and identifies itself as A11yGate. Automated testing only. Details are in `packages/cli/README.md`.
 
 ## GitHub Action
 
