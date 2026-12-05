@@ -263,6 +263,18 @@ describe('a11ygate evidence pack', () => {
       expect(await commitFor({}, { GIT_BRANCH: 'origin/main' })).toEqual({ sha: SHA, source: 'git', branch: 'main' });
     });
 
+    it('records Jenkins BRANCH_NAME=origin/release verbatim (origin/ is stripped from GIT_BRANCH only)', async () => {
+      expect(await commitFor({}, { BRANCH_NAME: 'origin/release' })).toEqual({ sha: SHA, source: 'git', branch: 'origin/release' });
+      expect(ciBranchFromEnv({ BRANCH_NAME: 'origin/release', GIT_BRANCH: 'origin/main' })).toBe('origin/release');
+      expect(ciBranchFromEnv({ GIT_BRANCH: 'origin/main' })).toBe('main');
+    });
+
+    it('rejects a branch name or path segment that ends with .', () => {
+      for (const bad of ['release.', 'feat./x', 'feat/x.']) expect(isSafeBranchName(bad), bad).toBe(false);
+      for (const good of ['release/1.2', 'v1.2.3', 'a.b/c']) expect(isSafeBranchName(good), good).toBe(true);
+      expect(ciBranchFromEnv({ GITHUB_HEAD_REF: 'release.', GITHUB_REF_NAME: 'release/1.2' })).toBe('release/1.2');
+    });
+
     it('follows the documented order across GitHub, GitLab, Azure and Jenkins', () => {
       expect(ciBranchFromEnv({ GITHUB_REF_NAME: 'main', CI_COMMIT_REF_NAME: 'gl' })).toBe('main');
       expect(ciBranchFromEnv({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v1.0.0', CI_COMMIT_BRANCH: 'gl-branch' })).toBe('gl-branch');

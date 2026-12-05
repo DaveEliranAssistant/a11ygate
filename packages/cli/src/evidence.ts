@@ -107,8 +107,8 @@ export async function defaultGitCommitMeta(cwd: string, sha: string): Promise<Gi
 /**
  * A branch name safe to record: 1–255 chars, no whitespace, NUL or control characters, no `..`,
  * no backslash, no leading, trailing or doubled `/`, no path segment that is `.`, starts with
- * `.` or ends in `.lock` (so it cannot read as a path), none of `:` (so a drive-qualified path
- * like `C:/release` is rejected), `~`, `^`, `?`, `*` or `[`, no `@{`, and not a bare `@`.
+ * `.`, ends with `.` (`release.`, `feat./x`) or ends in `.lock` (so it cannot read as a path),
+ * none of `:` (so a drive-qualified path like `C:/release` is rejected), `~`, `^`, `?`, `*` or `[`, no `@{`, and not a bare `@`.
  * git check-ref-format rejects all of these too; a lone `@` inside a name (`user@host-fix`) is fine.
  */
 export function isSafeBranchName(name: string): boolean {
@@ -117,15 +117,17 @@ export function isSafeBranchName(name: string): boolean {
     && !name.includes('@{') && name !== '@'
     && !name.includes('..') && !name.includes('//')
     && !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-')
-    && name.split('/').every((segment) => segment !== '.' && !segment.startsWith('.') && !segment.endsWith('.lock'));
+    && name.split('/').every((segment) => segment !== '.' && !segment.startsWith('.') && !segment.endsWith('.') && !segment.endsWith('.lock'));
 }
 
 /**
  * Branch from the CI job environment, for detached checkouts where git has no branch.
  * Order: GitHub (GITHUB_HEAD_REF on pull_request, then GITHUB_REF_NAME unless the ref is a tag),
  * GitLab (CI_COMMIT_REF_NAME unless a tag pipeline, then CI_COMMIT_BRANCH), Azure
- * (BUILD_SOURCEBRANCHNAME), Jenkins (BRANCH_NAME, then GIT_BRANCH; a leading `origin/` is
- * stripped). Empty, unsafe or secret-looking values are skipped. Returns undefined when none applies.
+ * (BUILD_SOURCEBRANCHNAME), Jenkins (BRANCH_NAME verbatim, then GIT_BRANCH with a leading
+ * `origin/` stripped, since Jenkins prefixes the remote only there; a real branch named
+ * `origin/release` in BRANCH_NAME stays `origin/release`). Empty, unsafe or secret-looking
+ * values are skipped. Returns undefined when none applies.
  */
 export function ciBranchFromEnv(env: EnvLike): string | undefined {
   const value = (key: string) => env[key] ?? '';
@@ -135,7 +137,7 @@ export function ciBranchFromEnv(env: EnvLike): string | undefined {
     value('CI_COMMIT_TAG') ? '' : value('CI_COMMIT_REF_NAME'),
     value('CI_COMMIT_BRANCH'),
     value('BUILD_SOURCEBRANCHNAME'),
-    value('BRANCH_NAME').replace(/^origin\//, ''),
+    value('BRANCH_NAME'),
     value('GIT_BRANCH').replace(/^origin\//, ''),
   ];
   // The manifest is written after the pack's credential scan, so never record a value that looks

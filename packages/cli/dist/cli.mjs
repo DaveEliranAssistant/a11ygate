@@ -7412,7 +7412,7 @@ async function defaultGitCommitMeta(cwd, sha) {
   return meta;
 }
 function isSafeBranchName(name) {
-  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name) && !name.includes("@{") && name !== "@" && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".lock"));
+  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name) && !name.includes("@{") && name !== "@" && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".") && !segment.endsWith(".lock"));
 }
 function ciBranchFromEnv(env) {
   const value = (key) => env[key] ?? "";
@@ -7422,7 +7422,7 @@ function ciBranchFromEnv(env) {
     value("CI_COMMIT_TAG") ? "" : value("CI_COMMIT_REF_NAME"),
     value("CI_COMMIT_BRANCH"),
     value("BUILD_SOURCEBRANCHNAME"),
-    value("BRANCH_NAME").replace(/^origin\//, ""),
+    value("BRANCH_NAME"),
     value("GIT_BRANCH").replace(/^origin\//, "")
   ];
   const secrets = secretEnvValues(env, 1);
