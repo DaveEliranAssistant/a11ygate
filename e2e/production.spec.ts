@@ -37,8 +37,7 @@ test('security headers, metadata, and the privacy page', async ({ page }) => {
   await page.goto('/privacy');
   await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
   await expect(page.getByRole('main').getByText('A11yGate does not set cookies.')).toBeVisible();
-  await expect(page.getByRole('main').getByText('Vercel Web Analytics')).toBeVisible();
-  await expect(page.getByRole('main').getByText('cookieless')).toBeVisible();
+  await expect(page.getByRole('main').getByText('does not use analytics')).toBeVisible();
   await expect(page.getByRole('main').getByText('dave.eliran.assistant@gmail.com')).toBeVisible();
   await expect(page.getByRole('main').getByText(LEGAL_DISCLAIMER)).toBeVisible();
   await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Privacy' })).toHaveAttribute(
