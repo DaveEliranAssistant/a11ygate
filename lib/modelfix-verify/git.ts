@@ -59,11 +59,12 @@ export type Worktree = { dir: string; tree: string; remove: () => Promise<void> 
 
 /**
  * Creates a detached, disposable worktree at `commit` under
- * `<tmpdir>/a11ygate-modelfix-XXXX/tree`. `remove` deletes it and its git
- * registration; it never throws and is safe to call twice.
+ * `<tmpRoot>/a11ygate-modelfix-XXXX/tree` (`tmpRoot` defaults to the OS temp
+ * directory). `remove` deletes it and its git registration; it never throws
+ * and is safe to call twice.
  */
-export async function createWorktree(repoRoot: string, commit: string): Promise<Worktree> {
-  const dir = await mkdtemp(path.join(tmpdir(), WORKTREE_PREFIX));
+export async function createWorktree(repoRoot: string, commit: string, tmpRoot: string = tmpdir()): Promise<Worktree> {
+  const dir = await mkdtemp(path.join(tmpRoot, WORKTREE_PREFIX));
   const tree = path.join(dir, 'tree');
   let removed = false;
   const remove = async () => {

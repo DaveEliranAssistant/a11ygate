@@ -36,7 +36,7 @@ function report(): ScanReport {
   });
 }
 
-describe('EN 301 549 reference column is opt-in (default output unchanged)', () => {
+describe('EN 301 549 reference column is opt-in', () => {
   it('report v2 without the option has no EN 301 549 ref. column and equals the default render', () => {
     const r = report();
     const html = scanHtmlV2(r);
@@ -46,13 +46,23 @@ describe('EN 301 549 reference column is opt-in (default output unchanged)', () 
     expect(renderScanHtml(r, 2, { en301549Ref: false })).toBe(html);
   });
 
-  it('SARIF and CSV without the option are unchanged', () => {
+  it('SARIF without the option is unchanged', () => {
     const fr = formatReportFromScan(report());
     expect(toSarif(fr, { en301549Ref: false })).toBe(toSarif(fr));
     expect(toSarif(fr)).not.toContain('en301549Ref');
+  });
+
+  it('default CSV ends with a ten-cell disclaimer row', () => {
     const diff = diffScans([makeFinding({ fingerprint: 'a', ruleId: 'color-contrast' })], []);
-    expect(findingsToCsv(diff.all)).not.toContain(EN301549_COLUMN);
-    expect(findingsToCsv(diff.all)).not.toContain(DISCLAIMER_VERBATIM);
+    const csv = findingsToCsv(diff.all);
+    const [header, finding, footer, end] = csv.split('\n');
+    expect(csv).not.toContain(EN301549_COLUMN);
+    expect(header!.split('","')).toHaveLength(10);
+    expect(finding).toContain('"color-contrast"');
+    expect(finding).not.toContain(DISCLAIMER_VERBATIM);
+    expect(footer).toBe([`"${DISCLAIMER_VERBATIM}"`, ...Array<string>(9).fill('""')].join(','));
+    expect(csv.split('\n')).toHaveLength(4);
+    expect(end).toBe('');
   });
 
   it('report v1 ignores the option', () => {
@@ -108,8 +118,8 @@ describe('EN 301 549 ref. column with the label everywhere it appears', () => {
     const [header, ...rest] = csv.replace(/^﻿/, '').trim().split('\n');
     const footer = rest.at(-1)!;
     const rows = rest.slice(0, -1);
-    expect(footer.startsWith(`"${DISCLAIMER_VERBATIM}"`)).toBe(true);
-    expect(footer.split('","').length).toBe(header!.split('","').length);
+    expect(footer).toBe([`"${DISCLAIMER_VERBATIM}"`, ...Array<string>(10).fill('""')].join(','));
+    expect(header!.split('","')).toHaveLength(11);
     expect(rows.some((r) => r.includes(DISCLAIMER_VERBATIM))).toBe(false);
     expect(CSV_EN301549_HEADER).toBe(`${EN301549_COLUMN} (${EN301549_LABEL})`);
     expect(header!.endsWith(`"${CSV_EN301549_HEADER}"`)).toBe(true);

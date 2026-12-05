@@ -2252,6 +2252,10 @@ Options:
   -h, --help                   Show this help.
       --version                Show the version.
 
+Global options (every command):
+      --debug                  Print the stack trace of an unexpected error. Default: off.
+                               A11YGATE_DEBUG=1 does the same. Not a scan flag; results are unchanged.
+
 Exit codes:
   0  No detected new finding is at or above the threshold; existing debt/unassessed scope remain.
   1  At least one new finding is at or above the threshold.
@@ -11094,6 +11098,7 @@ async function runDoctor(argv2, io = {}) {
     stdout(`Usage: a11ygate doctor [--strict] [--engines axe,htmlcs,ibm,lighthouse] [--model-fixes on|off]
 Node 20+; Action Node 22. Reads engines from .a11ygate.yml when omitted and checks the CI starter when ciTarget is set.
 Default exits 0; --strict exits 1 for failed checks. Unknown checks are reported separately.
+--debug (or A11YGATE_DEBUG=1) prints the stack trace of an unexpected error; default off. Works with every command.
 ${AUTOMATED_TESTING_DISCLAIMER}
 `);
     return 0;

@@ -308,8 +308,8 @@ async function blobAt(repoRoot, commit, file) {
     return null;
   }
 }
-async function createWorktree(repoRoot, commit) {
-  const dir = await mkdtemp(path2.join(tmpdir(), WORKTREE_PREFIX));
+async function createWorktree(repoRoot, commit, tmpRoot = tmpdir()) {
+  const dir = await mkdtemp(path2.join(tmpRoot, WORKTREE_PREFIX));
   const tree = path2.join(dir, "tree");
   let removed = false;
   const remove = async () => {
@@ -377,7 +377,7 @@ async function run(candidates, options) {
       return result(candidates, "blob-mismatch", "file at the scanned commit differs from the draft source");
     }
   }
-  const worktree = await createWorktree(options.repoRoot, commit);
+  const worktree = await createWorktree(options.repoRoot, commit, options.tmpRoot);
   try {
     const root = await realpath(worktree.tree);
     const resolve = (file) => {

@@ -10,7 +10,7 @@ Contents: [Not included](#not-included) · [CI integrations](#ci-integrations) �
 
 ## Not included
 
-- **A11Y-R34** is not on `main`: its pull request is a draft waiting for the owner.
+Nothing from A11Y-R23 to A11Y-R61 is outside `main` any more. A11Y-R34 (Windows `scan --start` process-tree cleanup) merged as [#52](https://github.com/DaveEliranAssistant/a11ygate/pull/52) (`62ae064`) on 2026-11-29.
 
 ## CI integrations
 
@@ -20,7 +20,7 @@ What each CI integration was and was not run on is stated row by row in the [CI 
 - **Azure DevOps.** No Azure DevOps organization was used, so the template has not run on a real agent; the cmd.exe (Windows) path was not executed. Only one `CodeAnalysisLogs` artifact can exist per run; the guide says what to do when another tool already publishes one (A11Y-R24). The `nodeVersion` default is the `22.x` range, not an exact patch version (A11Y-R35). The deprecated Node.js v0 task noted in A11Y-R24 was replaced by `UseNode@1` in A11Y-R35.
 - **CircleCI.** `circleci config validate` was not run (no CircleCI CLI, no Docker, no account). No orb is published; that is an owner action (A11Y-R25).
 - **Bitbucket Pipelines.** No Bitbucket pipeline has run the template. Docker was unavailable, so the Playwright image was not run, and Bitbucket's test-report scanner and artifact upload are not exercised (A11Y-R40).
-- **Framework recipes.** `scan --start` process-group cleanup is tested on macOS/POSIX; Windows process-tree cleanup is not covered (A11Y-R26).
+- **Framework recipes.** `scan --start` process-group cleanup was tested on macOS/POSIX only, and Windows process-tree cleanup was not covered (A11Y-R26). A11Y-R34 ([#52](https://github.com/DaveEliranAssistant/a11ygate/pull/52)) added Windows process-tree cleanup and a pull-request workflow that runs the local-server cleanup tests on Ubuntu, macOS and Windows runners; none of the recipes was run on a Windows developer machine.
 
 ## Crawling and scope
 
@@ -56,7 +56,7 @@ What each CI integration was and was not run on is stated row by row in the [CI 
 - HTML report v2 links W3C Understanding pages by criterion name; they were not fetched live, and 4.1.1 Parsing points to the WCAG 2.2 page that marks it obsolete. Rules without specific guidance use the generic how-to-fix text (the engine's help plus "consult the rule guidance") (A11Y-R28).
 - Likely shared components are heuristics, not verified root causes: unrelated elements that look alike can group together, and structural differences can split one component (A11Y-R29).
 - Report language: the combined multi-project summary is English only. Gate reasons, scope sentences, shared-component and review notices, EN 301 549 labels and skip reasons stay English as recorded data. HTML report v1 is frozen in English. The catalog lint is static over string literals in the two template files (A11Y-R58).
-- `--en301549-ref` is on `scan` only, not on `ci` or in `.a11ygate.yml`. The web app's default CSV export still has no disclaimer row, kept byte-identical (A11Y-R59).
+- `--en301549-ref` is on `scan` only, not on `ci` or in `.a11ygate.yml`. Both web app findings CSV exports end with the standard disclaimer row (A11Y-R59, A11Y-R88).
 - `a11ygate report pdf`: no PDF/UA validator (veraPDF) was run. It ignores `--baseline` and `--fail-on`. A scan dir literally named `pdf` must be passed as `./pdf`. The bundled CLI's PDF path is smoke-tested with `--help` only; the full path is tested from source (A11Y-R53).
 - `a11ygate export tickets`: the Jira CSV was not tried in a real Jira import. Jira priority names are the defaults. Each ticket carries one example selector and snippet. An empty Jira export holds a "do not import" notice row, which imports as one task if imported anyway. The web app has no ticket export (A11Y-R54).
 - Decision exports: a stale `codequality-decided.json` may stay in a reused out dir. The `ci` gate path writes no sidecar (it has no decisions today) (A11Y-R43).
@@ -75,7 +75,7 @@ What each CI integration was and was not run on is stated row by row in the [CI 
 
 - `modelFixes: "true"` (quoted) is reported as a wrong type with a hint to remove the quotes; consent behaviour is unchanged (A11Y-R31). The other A11Y-R31 gap, `scan` not reading `url`, `crawl` and other keys from the file, was closed by A11Y-R33.
 - The projects file of `ci --projects` is not yet covered by the malformed-input property tests. Warnings from `evidence`, `doctor`, `init` and `trend` ignore `--debug`. YAML syntax errors without a key name only give the line (A11Y-R61, A11Y-R56).
-- `--debug` is accepted by every command but is not listed in `--help` output (found while writing the A11Y-R62 command check).
+- `--debug` (or `A11YGATE_DEBUG=1`) is listed only in the top-level `a11ygate --help` (under global options) and in `a11ygate doctor --help`; the other command `--help` texts do not repeat it, although every command accepts it (A11Y-R62, A11Y-R87).
 
 ## Performance and benchmarks
 
@@ -87,9 +87,10 @@ What each CI integration was and was not run on is stated row by row in the [CI 
 
 These affect contributors, not scan results.
 
+- The go-live preflight permission test keeps the repository-scoped wildcard in `node --allow-fs-read=…/*`. It uses `node --experimental-permission` before Node 22.13 and the stable `node --permission` flag from Node 22.13 onward. Node 24.22.0 registers only the stable spelling. The allowlist explicitly covers the entrypoint and its dependencies, including on versions without implicit entrypoint access. Node 24 flag selection is unit-tested. Node 24 runtime verification remains pending because the worker had Node 20 and 22 installed. CI runs Node 22 (A11Y-R86). [Node 20.19.6 CLI](https://nodejs.org/download/release/v20.19.6/docs/api/cli.html#--experimental-permission), [Node 22.13.0 CLI](https://nodejs.org/download/release/v22.13.0/docs/api/cli.html#--permission), [Node 24.22.0 CLI options source](https://github.com/nodejs/node/blob/v24.22.0/src/node_options.cc#L606), [Node 24.22.0 filesystem permissions](https://nodejs.org/download/release/v24.22.0/docs/api/permissions.html#file-system-permissions).
 - The JUnit XSD used in tests was extended for `skipped@message` (A11Y-R43).
 - The pseudo-terminal review test makes node-pty's macOS `spawn-helper` executable (node-pty 1.1.0 ships it non-executable), and its snapshot normalizes dates and timestamps (A11Y-R51).
-- The model-fix verifier test shares the OS temp directory and can fail under parallel load; it passes alone and in CI (A11Y-R61, A11Y-R51).
+- The model-fix verifier test used to share the OS temp directory and could fail under parallel load (A11Y-R61, A11Y-R51). Closed in A11Y-R85: the test and its e2e counterpart now own a private temp root and pass it to the verifier as `tmpRoot`.
 - A mid-module import in `lib/scan/report.ts` deepens a report/Markdown import cycle; five internal git switches are excluded from the config-schema coverage test (A11Y-R57).
 
 **Informational only. Not legal advice. Not a certification of EAA compliance.** Automated checks cover only part of WCAG; this is evidence, not certification.

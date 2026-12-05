@@ -99,6 +99,7 @@ it('keeps all three exports byte identical to the no-decisions goldens', () => {
 });
 
 it('writes the GitLab sidecar through report --baseline', async () => {
+  vi.setSystemTime(now);
   const cwd = await mkdtemp(path.join(tmpdir(), 'a11ygate-decisions-'));
   // The report command evaluates accepted-risk expiry against the current date.
   vi.setSystemTime(now);

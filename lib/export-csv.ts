@@ -54,10 +54,8 @@ export function findingsToCsv(findings: readonly DiffedFinding[], options: CsvOp
       .map((value) => csvField(value))
       .join(','),
   );
-  // The opt-in variant ends with a disclaimer row (text in the first column, the rest empty so the
-  // column count stays constant for importers). The default export stays byte-identical.
-  const footer = options.en301549Ref
-    ? [[AUTOMATED_TESTING_DISCLAIMER, ...columns.slice(1).map(() => '')].map((value) => csvField(value)).join(',')]
-    : [];
-  return `\uFEFF${[header, ...rows, ...footer].join('\n')}\n`;
+  const footer = [AUTOMATED_TESTING_DISCLAIMER, ...columns.slice(1).map(() => '')]
+    .map((value) => csvField(value))
+    .join(',');
+  return `\uFEFF${[header, ...rows, footer].join('\n')}\n`;
 }
