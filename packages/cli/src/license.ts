@@ -59,7 +59,6 @@ type GumroadPurchase = {
   subscription_failed_at?: string | null;
   subscription_ended_at?: string | null;
 };
-type GumroadResponse = { success?: boolean; message?: string; purchase?: GumroadPurchase };
 
 /** Never print a full key: keep only the last four characters. */
 export function maskKey(key: string): string {
@@ -142,9 +141,27 @@ export function subscriptionActive(sub: SubscriptionState, now: Date): boolean {
 }
 
 const UNKNOWN_KEY = 'this license key does not exist for this product';
+const UNREADABLE = 'the license server sent an unreadable answer';
 
-/** `definitive`: the product knows the key and rejects it (refund/chargeback), as opposed to "unknown key". */
-async function verifyProduct(key: string, productId: string, deps: LicenseDeps): Promise<{ status: 'ok'; purchase: GumroadPurchase } | { status: 'invalid'; reason: string; definitive: boolean } | { status: 'unavailable'; reason: string }> {
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+type ProductResult =
+  | { status: 'ok'; purchase: GumroadPurchase }
+  | { status: 'invalid'; reason: string; definitive: boolean }
+  | { status: 'unavailable'; reason: string };
+
+/**
+ * One Gumroad answer, validated strictly:
+ * - network error, timeout, 5xx, 408 or 429: unavailable.
+ * - any other 4xx, or `success: false`: invalid (unknown key). `definitive` stays false here because the
+ *   key may belong to the other product; verifyLicense upgrades it for the product the key was verified against.
+ * - `success: true` with a purchase object: refunded / charged back are definitive negatives, else ok.
+ * - anything else (unreadable JSON, null, non-object, `success: true` without a purchase object):
+ *   unavailable, so offline grace can apply. It never grants access and never throws.
+ */
+async function verifyProduct(key: string, productId: string, deps: LicenseDeps): Promise<ProductResult> {
   const doFetch = deps.fetch ?? globalThis.fetch;
   let response: Response;
   try {
@@ -158,27 +175,32 @@ async function verifyProduct(key: string, productId: string, deps: LicenseDeps):
     const name = (error as Error)?.name;
     return { status: 'unavailable', reason: name === 'TimeoutError' || name === 'AbortError' ? 'the license server did not answer in time' : 'the license server could not be reached' };
   }
-  if (response.status >= 500) return { status: 'unavailable', reason: `the license server answered HTTP ${response.status}` };
-  let body: GumroadResponse = {};
+  if (response.status >= 500 || response.status === 408 || response.status === 429) return { status: 'unavailable', reason: `the license server answered HTTP ${response.status}` };
+  if (!response.ok) return { status: 'invalid', reason: UNKNOWN_KEY, definitive: false };
+  let body: unknown;
   try {
-    body = (await response.json()) as GumroadResponse;
+    body = await response.json();
   } catch {
-    if (response.ok) return { status: 'unavailable', reason: 'the license server sent an unreadable answer' };
+    return { status: 'unavailable', reason: UNREADABLE };
   }
-  if (!response.ok || body.success !== true) return { status: 'invalid', reason: UNKNOWN_KEY, definitive: false };
-  const purchase = body.purchase ?? {};
-  if (purchase.refunded) return { status: 'invalid', reason: 'this purchase was refunded', definitive: true };
-  if (purchase.chargebacked) return { status: 'invalid', reason: 'this purchase was charged back', definitive: true };
+  if (!isObject(body)) return { status: 'unavailable', reason: UNREADABLE };
+  if (body.success === false) return { status: 'invalid', reason: UNKNOWN_KEY, definitive: false };
+  if (body.success !== true || !isObject(body.purchase)) return { status: 'unavailable', reason: UNREADABLE };
+  const purchase = body.purchase as GumroadPurchase;
+  if (purchase.refunded === true) return { status: 'invalid', reason: 'this purchase was refunded', definitive: true };
+  if (purchase.chargebacked === true) return { status: 'invalid', reason: 'this purchase was charged back', definitive: true };
   return { status: 'ok', purchase };
 }
 
 /**
  * Verify a key against the report product, then the Pro product. The first product that accepts the
- * key decides the tier. A definitive negative (refunded or charged back on a product that knows the
- * key) wins over an outage on the other product. Network errors, timeouts and 5xx answers make the
- * result "unavailable" only when no product gave a definitive answer.
+ * key decides the tier. A definitive negative wins over an outage on the other product:
+ * - refunded or charged back on any product, or
+ * - a hard 4xx / `success: false` from `knownProductId` (the product the key was last verified against).
+ * Network errors, timeouts, 5xx and malformed answers make the result "unavailable" only when no
+ * product gave a definitive answer.
  */
-export async function verifyLicense(key: string, deps: LicenseDeps = {}): Promise<VerifyResult> {
+export async function verifyLicense(key: string, deps: LicenseDeps & { knownProductId?: string } = {}): Promise<VerifyResult> {
   const config = deps.config ?? TIERS_CONFIG;
   let unavailable: string | undefined;
   let definitive: string | undefined;
@@ -188,7 +210,7 @@ export async function verifyLicense(key: string, deps: LicenseDeps = {}): Promis
     const result = await verifyProduct(key.trim(), tier.gumroadProductId, deps);
     if (result.status === 'ok') return { kind: 'ok', tier: id, productId: tier.gumroadProductId, subscription: subscriptionOf(result.purchase) };
     if (result.status === 'unavailable') unavailable ??= result.reason;
-    else if (result.definitive) definitive ??= result.reason;
+    else if (result.definitive || (deps.knownProductId !== undefined && tier.gumroadProductId === deps.knownProductId)) definitive ??= result.reason;
   }
   if (definitive) return { kind: 'invalid', reason: definitive };
   if (unavailable) return { kind: 'unavailable', reason: unavailable };
@@ -249,7 +271,7 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
   const sinceAttempt = now.getTime() - lastAttempt;
   if (cache && inGrace && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) return judge(cache, true);
 
-  const result = await verifyLicense(key, deps);
+  const result = await verifyLicense(key, { ...deps, knownProductId: cache?.productId });
   if (result.kind === 'ok') {
     const record = cacheFromVerify(key, result, now);
     if (source === 'stored' || cache) await writeLicenseCache(record, deps).catch(() => {});
@@ -279,6 +301,9 @@ A11YGATE_LICENSE_KEY (for CI secrets) wins over the stored key. Keys are never p
 The stored file is <config dir>/a11ygate/license.json (XDG_CONFIG_HOME, APPDATA or ~/.config), mode 0600.
 ${AUTOMATED_TESTING_DISCLAIMER}
 `;
+
+const LICENSE_UNKNOWN_COMMAND = 'Unknown license command. Use: a11ygate license activate <key> | status | deactivate\n'
+  + 'To activate a key, run: a11ygate license activate <key>\n';
 
 export type LicenseIo = LicenseDeps & { stdout?: (chunk: string) => void; stderr?: (chunk: string) => void };
 
@@ -312,7 +337,8 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
       stdout('Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n');
       return end(stdout, 0);
     }
-    const result = await verifyLicense(key, io);
+    const known = await readLicenseCache(io);
+    const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : undefined });
     if (result.kind === 'ok') {
       const record = cacheFromVerify(key, result, now);
       await writeLicenseCache(record, io);
@@ -363,6 +389,7 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
     if (env.A11YGATE_LICENSE_KEY?.trim()) stdout('A11YGATE_LICENSE_KEY is still set in this environment.\n');
     return end(stdout, 0);
   }
-  stderr(`Unknown license command "${command}". Use activate, status or deactivate.\n`);
+  // Fixed text: the unrecognized token is never echoed, because it may be a pasted license key.
+  stderr(LICENSE_UNKNOWN_COMMAND);
   return end(stderr, 2);
 }

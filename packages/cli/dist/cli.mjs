@@ -12203,6 +12203,10 @@ function subscriptionActive(sub, now) {
   return true;
 }
 var UNKNOWN_KEY = "this license key does not exist for this product";
+var UNREADABLE = "the license server sent an unreadable answer";
+function isObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 async function verifyProduct(key, productId, deps) {
   const doFetch = deps.fetch ?? globalThis.fetch;
   let response;
@@ -12217,17 +12221,20 @@ async function verifyProduct(key, productId, deps) {
     const name = error?.name;
     return { status: "unavailable", reason: name === "TimeoutError" || name === "AbortError" ? "the license server did not answer in time" : "the license server could not be reached" };
   }
-  if (response.status >= 500) return { status: "unavailable", reason: `the license server answered HTTP ${response.status}` };
-  let body = {};
+  if (response.status >= 500 || response.status === 408 || response.status === 429) return { status: "unavailable", reason: `the license server answered HTTP ${response.status}` };
+  if (!response.ok) return { status: "invalid", reason: UNKNOWN_KEY, definitive: false };
+  let body;
   try {
     body = await response.json();
   } catch {
-    if (response.ok) return { status: "unavailable", reason: "the license server sent an unreadable answer" };
+    return { status: "unavailable", reason: UNREADABLE };
   }
-  if (!response.ok || body.success !== true) return { status: "invalid", reason: UNKNOWN_KEY, definitive: false };
-  const purchase = body.purchase ?? {};
-  if (purchase.refunded) return { status: "invalid", reason: "this purchase was refunded", definitive: true };
-  if (purchase.chargebacked) return { status: "invalid", reason: "this purchase was charged back", definitive: true };
+  if (!isObject2(body)) return { status: "unavailable", reason: UNREADABLE };
+  if (body.success === false) return { status: "invalid", reason: UNKNOWN_KEY, definitive: false };
+  if (body.success !== true || !isObject2(body.purchase)) return { status: "unavailable", reason: UNREADABLE };
+  const purchase = body.purchase;
+  if (purchase.refunded === true) return { status: "invalid", reason: "this purchase was refunded", definitive: true };
+  if (purchase.chargebacked === true) return { status: "invalid", reason: "this purchase was charged back", definitive: true };
   return { status: "ok", purchase };
 }
 async function verifyLicense(key, deps = {}) {
@@ -12240,7 +12247,7 @@ async function verifyLicense(key, deps = {}) {
     const result = await verifyProduct(key.trim(), tier.gumroadProductId, deps);
     if (result.status === "ok") return { kind: "ok", tier: id, productId: tier.gumroadProductId, subscription: subscriptionOf(result.purchase) };
     if (result.status === "unavailable") unavailable ??= result.reason;
-    else if (result.definitive) definitive ??= result.reason;
+    else if (result.definitive || deps.knownProductId !== void 0 && tier.gumroadProductId === deps.knownProductId) definitive ??= result.reason;
   }
   if (definitive) return { kind: "invalid", reason: definitive };
   if (unavailable) return { kind: "unavailable", reason: unavailable };
@@ -12279,7 +12286,7 @@ async function resolveLicense(deps = {}) {
   const lastAttempt = cache?.lastAttemptAt ? Date.parse(cache.lastAttemptAt) : NaN;
   const sinceAttempt = now.getTime() - lastAttempt;
   if (cache && inGrace && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) return judge(cache, true);
-  const result = await verifyLicense(key, deps);
+  const result = await verifyLicense(key, { ...deps, knownProductId: cache?.productId });
   if (result.kind === "ok") {
     const record = cacheFromVerify(key, result, now);
     if (source === "stored" || cache) await writeLicenseCache(record, deps).catch(() => {
@@ -12311,6 +12318,7 @@ A11YGATE_LICENSE_KEY (for CI secrets) wins over the stored key. Keys are never p
 The stored file is <config dir>/a11ygate/license.json (XDG_CONFIG_HOME, APPDATA or ~/.config), mode 0600.
 ${AUTOMATED_TESTING_DISCLAIMER}
 `;
+var LICENSE_UNKNOWN_COMMAND = "Unknown license command. Use: a11ygate license activate <key> | status | deactivate\nTo activate a key, run: a11ygate license activate <key>\n";
 function tierName(id, config2) {
   return config2.tiers.find((t) => t.id === id)?.name ?? id;
 }
@@ -12340,7 +12348,8 @@ async function runLicense(argv2, io = {}) {
       stdout("Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n");
       return end(stdout, 0);
     }
-    const result = await verifyLicense(key, io);
+    const known = await readLicenseCache(io);
+    const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : void 0 });
     if (result.kind === "ok") {
       const record = cacheFromVerify(key, result, now);
       await writeLicenseCache(record, io);
@@ -12397,8 +12406,7 @@ async function runLicense(argv2, io = {}) {
     if (env.A11YGATE_LICENSE_KEY?.trim()) stdout("A11YGATE_LICENSE_KEY is still set in this environment.\n");
     return end(stdout, 0);
   }
-  stderr(`Unknown license command "${command}". Use activate, status or deactivate.
-`);
+  stderr(LICENSE_UNKNOWN_COMMAND);
   return end(stderr, 2);
 }
 

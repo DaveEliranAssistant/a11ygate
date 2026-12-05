@@ -250,6 +250,67 @@ describe('Gumroad verification', () => {
     }) as typeof fetch;
     expect(await verifyLicense(PRO_KEY, { fetch: fetchImpl, config: LIVE })).toMatchObject({ kind: 'unavailable' });
   });
+
+  it('cached report key: report product HTTP 404 + pro product 503 revokes at once (no grace) and clears the cache', async () => {
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const product = new URLSearchParams(String(init?.body)).get('product_id');
+      return product === 'prod-report'
+        ? Response.json({ success: false, message: 'That license does not exist for the provided product.' }, { status: 404 })
+        : new Response('unavailable', { status: 503 });
+    }) as typeof fetch;
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const result = await resolveLicense({ env, config: LIVE, fetch: fetchImpl, now: () => NOW });
+    expect(result).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('does not exist') });
+    expect(result).not.toHaveProperty('offline');
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: false });
+    // Also through the CLI gate and with success:false on HTTP 200 / other hard 4xx codes.
+    for (const status of [400, 401, 403]) {
+      await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+      const hard = (async (_url: string | URL | Request, init?: RequestInit) => new URLSearchParams(String(init?.body)).get('product_id') === 'prod-report'
+        ? new Response('{}', { status }) : new Response('down', { status: 503 })) as typeof fetch;
+      const blocked = await cli(['report', 'pdf', 'scan.json'], { fetch: hard });
+      expect(blocked.code, String(status)).toBe(2);
+      expect(blocked.stderr).toContain('needs the Full report tier');
+      expect(await readLicenseCache({ env })).toMatchObject({ valid: false });
+    }
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const soft = (async (_url: string | URL | Request, init?: RequestInit) => new URLSearchParams(String(init?.body)).get('product_id') === 'prod-report'
+      ? Response.json({ success: false }) : new Response('down', { status: 503 })) as typeof fetch;
+    expect(await resolveLicense({ env, config: LIVE, fetch: soft, now: () => NOW })).toMatchObject({ kind: 'not-entitled' });
+  });
+
+  it('cached pro key: pro product 404 + report product network error revokes at once', async () => {
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (new URLSearchParams(String(init?.body)).get('product_id') === 'prod-report') throw new TypeError('fetch failed');
+      return Response.json({ success: false }, { status: 404 });
+    }) as typeof fetch;
+    await writeLicenseCache(cacheRecord({ key: PRO_KEY, tier: 'pro', productId: 'prod-pro', verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    expect(await resolveLicense({ env, config: LIVE, fetch: fetchImpl, now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason: expect.stringContaining('does not exist') });
+    expect(await readLicenseCache({ env })).toMatchObject({ key: PRO_KEY, valid: false });
+  });
+
+  it.each([
+    ['{"success":true} without purchase', () => Response.json({ success: true })],
+    ['{"success":true,"purchase":null}', () => Response.json({ success: true, purchase: null })],
+    ['JSON null', () => Response.json(null)],
+    ['JSON array', () => Response.json([])],
+    ['JSON string', () => Response.json('ok')],
+    ['no success field', () => Response.json({ purchase: {} })],
+    ['unreadable body', () => new Response('<html>', { status: 200 })],
+  ])('malformed answer (%s) never grants access and never throws', async (_label, answer) => {
+    const fetchImpl = (async () => answer()) as typeof fetch;
+    await expect(verifyLicense(REPORT_KEY, { fetch: fetchImpl, config: LIVE })).resolves.toMatchObject({ kind: 'unavailable' });
+    // Never verified: not entitled. Fresh (< 7 days) cache: offline grace applies.
+    expect(await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: fetchImpl, now: () => NOW })).toMatchObject({ kind: 'not-entitled' });
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    expect(await resolveLicense({ env, config: LIVE, fetch: fetchImpl, now: () => NOW })).toMatchObject({ kind: 'entitled', offline: true });
+    // activate does not store anything and exits 2.
+    await writeFile(licenseCacheFile({ env }), '');
+    const activate = await cli(['license', 'activate', REPORT_KEY], { fetch: fetchImpl });
+    expect(activate.code).toBe(2);
+    expect(activate.stderr).toContain('Try again later');
+    expect(await readLicenseCache({ env })).toBeUndefined();
+  });
 });
 
 describe('a11ygate license', () => {
@@ -323,6 +384,18 @@ describe('a11ygate license', () => {
     expect(last(placeholder.stdout)).toBe(AUTOMATED_TESTING_DISCLAIMER);
     const envOnly = await cli(['license', 'status'], { env: { ...env, A11YGATE_LICENSE_KEY: PRO_KEY } });
     expect(last(envOnly.stdout)).toBe(AUTOMATED_TESTING_DISCLAIMER);
+  });
+
+  it('a pasted key without a subcommand (or any unknown subcommand) is never echoed', async () => {
+    for (const argv of [['license', 'ABCDEF-1234'], ['license', 'ABCDEF-1234', 'extra'], ['license', 'Activate', 'ABCDEF-1234'], ['license', 'xABCDEF-1234y']]) {
+      const result = await cli(argv);
+      expect(result.code, argv.join(' ')).toBe(2);
+      const output = result.stdout + result.stderr;
+      expect(output).not.toContain('ABCDEF-1234');
+      expect(output).not.toContain('1234');
+      expect(result.stderr).toContain('a11ygate license activate <key>');
+      expect(result.stderr.trimEnd().split('\n').at(-1)).toBe(AUTOMATED_TESTING_DISCLAIMER);
+    }
   });
 
   it('key masking never reveals more than four characters', () => {

@@ -50,7 +50,7 @@ a11ygate license deactivate
 
 `POST https://api.gumroad.com/v2/licenses/verify` with form fields `product_id`, `license_key` and `increment_uses_count=false`. This endpoint is public; no token or secret is used or stored. Each request has a 5 second timeout.
 
-A key is **invalid** when `success` is false (unknown key, HTTP 404), or `purchase.refunded` or `purchase.chargebacked` is true. A hard 4xx answer invalidates a cached license immediately.
+A key is **invalid** when `success` is false (unknown key, HTTP 404), or `purchase.refunded` or `purchase.chargebacked` is true. A hard 4xx answer (400, 401, 403, 404) or `success: false` from the product the key was last verified against revokes a cached license immediately, even if the other product is down; the cache is overwritten as invalid and no offline grace applies. HTTP 408/429 count as "unavailable". Answers are validated strictly: a success needs `success: true` **and** a `purchase` object. A missing purchase, `null`, a non-object or unreadable body never grants access; it counts as "unavailable" (offline grace may apply). An unrecognized `license` subcommand prints a fixed usage message and never echoes the argument, so a key pasted without `activate` is not printed.
 
 A Pro key's subscription rule (`subscriptionActive()` in `packages/cli/src/license.ts`):
 
