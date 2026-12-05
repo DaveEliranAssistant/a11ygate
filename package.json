@@ -30,7 +30,7 @@
     "samples": "node scripts/build-samples.mjs"
   },
   "dependencies": {
-    "next": "^16.4.5",
+    "next": "^16.4.6",
     "pg": "^8.16.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
