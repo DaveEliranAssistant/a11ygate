@@ -7,7 +7,7 @@ import { AUTOMATED_LIMITS, buildEvidencePack, COMMIT_UNAVAILABLE_NOTE, EVIDENCE_
 import { createZip, readZip } from '@/lib/evidence/zip';
 import type { VisitOutcome } from '@/lib/scan/crawl';
 import type { AxeResults } from '@/lib/types';
-import { ciBranchFromEnv, defaultGitCommitMeta, evidenceHelpText, isSafeBranchName, parseEvidenceArgs, runEvidence } from '@/packages/cli/src/evidence';
+import { ciBranchFromEnv, defaultGitCommitMeta, evidenceHelpText, isRecordableGitBranch, isSafeBranchName, parseEvidenceArgs, runEvidence } from '@/packages/cli/src/evidence';
 import { run } from '@/packages/cli/src/run';
 import { runScan, type ScanEngineFactory } from '@/packages/cli/src/scan';
 
@@ -252,6 +252,18 @@ describe('a11ygate evidence pack', () => {
       expect(await commitFor({ committedAt, branch: 'from-git' }, { GITHUB_HEAD_REF: 'feat/x', BRANCH_NAME: 'jenkins' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: 'from-git' });
     });
 
+    it('a valid git branch the strict CI filter would reject (feat./x, @) still wins over the CI env', async () => {
+      // git check-ref-format --branch accepts both; the git path keeps main's length/whitespace/NUL check only.
+      expect(isSafeBranchName('feat./x')).toBe(false);
+      expect(await commitFor({ committedAt, branch: 'feat./x' }, { GITHUB_HEAD_REF: 'feat/x', BRANCH_NAME: 'jenkins' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: 'feat./x' });
+      expect(await commitFor({ committedAt, branch: '@' }, { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: '@' });
+      // The git path still drops whitespace/NUL/over-long names and then falls back to CI.
+      expect(await commitFor({ committedAt, branch: 'a b' }, { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: SHA, source: 'git', committedAt, branch: 'feat/x' });
+      expect(isRecordableGitBranch('a\u0000b')).toBe(false);
+      expect(isRecordableGitBranch('x'.repeat(256))).toBe(false);
+      expect(isRecordableGitBranch('feat./x')).toBe(true);
+    });
+
     it('ignores empty and unsafe env values and falls through to the next variable', async () => {
       const unsafe = { GITHUB_HEAD_REF: '', GITHUB_REF_NAME: 'feat x', CI_COMMIT_REF_NAME: '../etc', CI_COMMIT_BRANCH: '/abs', BUILD_SOURCEBRANCHNAME: 'a\u0000b', BRANCH_NAME: 'x'.repeat(256), GIT_BRANCH: 'a\\b' };
       expect(await commitFor({ committedAt }, unsafe)).toEqual({ sha: SHA, source: 'git', committedAt });
@@ -351,6 +363,8 @@ describe('a11ygate evidence pack', () => {
     git('commit', '-q', '-m', 'one');
     const head = git('rev-parse', 'HEAD');
     expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', branch: 'trend-main' });
+    git('checkout', '-q', '-b', 'feat./x');
+    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', branch: 'feat./x' });
     git('checkout', '-q', '--detach');
     expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00' });
     expect(await defaultGitCommitMeta(path.join(dir, 'out-of-repo-missing'), head)).toEqual({});

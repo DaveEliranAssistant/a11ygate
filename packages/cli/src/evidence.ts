@@ -99,13 +99,22 @@ export async function defaultGitCommitMeta(cwd: string, sha: string): Promise<Gi
   const [head, resolved] = await Promise.all([git(cwd, ['rev-parse', '--verify', 'HEAD']), git(cwd, ['rev-parse', '--verify', `${sha}^{commit}`])]);
   if (head && resolved && head === resolved) {
     const branch = await git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
-    if (branch && isSafeBranchName(branch)) meta.branch = branch;
+    if (branch && isRecordableGitBranch(branch)) meta.branch = branch;
   }
   return meta;
 }
 
 /**
- * A branch name safe to record: 1–255 chars, no whitespace, NUL or control characters, no `..`,
+ * The check for a branch name git itself reports for the recorded HEAD: 1–255 chars, no
+ * whitespace or NUL. Git already validated the ref, so valid names such as `feat./x` or a bare
+ * `@` are kept. The stricter {@link isSafeBranchName} applies only to CI env values.
+ */
+export function isRecordableGitBranch(name: string): boolean {
+  return name.length > 0 && name.length <= 255 && !/[\s\0]/.test(name);
+}
+
+/**
+ * A CI env branch name safe to record (used by {@link ciBranchFromEnv} only): 1–255 chars, no whitespace, NUL or control characters, no `..`,
  * no backslash, no leading, trailing or doubled `/`, no path segment that is `.`, starts with
  * `.`, ends with `.` (`release.`, `feat./x`) or ends in `.lock` (so it cannot read as a path),
  * none of `:` (so a drive-qualified path like `C:/release` is rejected), `~`, `^`, `?`, `*` or `[`, no `@{`, and not a bare `@`.
@@ -236,7 +245,7 @@ async function runEvidenceInternal(argv: readonly string[], io: EvidenceIo): Pro
   if (commit.sha) {
     const meta = await (io.gitCommitMeta ?? defaultGitCommitMeta)(cwd, commit.sha).catch((): GitCommitMeta => ({}));
     if (meta.committedAt && COMMITTED_AT_PATTERN.test(meta.committedAt) && !Number.isNaN(Date.parse(meta.committedAt))) commit.committedAt = meta.committedAt;
-    if (meta.branch && isSafeBranchName(meta.branch)) commit.branch = meta.branch;
+    if (meta.branch && isRecordableGitBranch(meta.branch)) commit.branch = meta.branch;
     else {
       const ciBranch = ciBranchFromEnv(io.env ?? process.env);
       if (ciBranch) commit.branch = ciBranch;

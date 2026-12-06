@@ -7407,9 +7407,12 @@ async function defaultGitCommitMeta(cwd, sha) {
   const [head, resolved] = await Promise.all([git(cwd, ["rev-parse", "--verify", "HEAD"]), git(cwd, ["rev-parse", "--verify", `${sha}^{commit}`])]);
   if (head && resolved && head === resolved) {
     const branch = await git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
-    if (branch && isSafeBranchName(branch)) meta.branch = branch;
+    if (branch && isRecordableGitBranch(branch)) meta.branch = branch;
   }
   return meta;
+}
+function isRecordableGitBranch(name) {
+  return name.length > 0 && name.length <= 255 && !/[\s\0]/.test(name);
 }
 function isSafeBranchName(name) {
   return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name) && !name.includes("@{") && name !== "@" && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".") && !segment.endsWith(".lock"));
@@ -7524,7 +7527,7 @@ Run a11ygate evidence --help for usage.
   if (commit.sha) {
     const meta = await (io.gitCommitMeta ?? defaultGitCommitMeta)(cwd, commit.sha).catch(() => ({}));
     if (meta.committedAt && COMMITTED_AT_PATTERN.test(meta.committedAt) && !Number.isNaN(Date.parse(meta.committedAt))) commit.committedAt = meta.committedAt;
-    if (meta.branch && isSafeBranchName(meta.branch)) commit.branch = meta.branch;
+    if (meta.branch && isRecordableGitBranch(meta.branch)) commit.branch = meta.branch;
     else {
       const ciBranch = ciBranchFromEnv(io.env ?? process.env);
       if (ciBranch) commit.branch = ciBranch;
