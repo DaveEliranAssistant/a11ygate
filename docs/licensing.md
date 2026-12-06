@@ -71,7 +71,7 @@ The cache file is `$XDG_CONFIG_HOME/a11ygate/license.json`, `%APPDATA%\a11ygate\
 - If Gumroad cannot be reached (network error, timeout or HTTP 5xx), a successful check younger than 7 days (`LICENSE_OFFLINE_GRACE_DAYS`) is honoured. Older, or never verified on this machine: the command is refused with the reason.
 - A failed refresh is recorded as `lastAttemptAt` in the cache file. Gated commands then ask Gumroad again at most once every 24 hours (`LICENSE_RETRY_BACKOFF_MS`), both while the 7-day grace still applies (the command runs offline) and after it expired (the command is refused with the reason). Invocations in between make no network call. A successful check clears `lastAttemptAt`.
 - To force a re-check (for example after renewing a subscription), run `a11ygate license activate <key>`: it always verifies with Gumroad.
-- Writes are conditional. Just before `resolveLicense` writes the cache (after a successful, invalid or failed check), it re-reads the file and writes only if the file still holds exactly the bytes it read before the request. If `a11ygate license deactivate` removed the file meanwhile, the stored license stays removed (the command sees no license, unless `A11YGATE_LICENSE_KEY` is set). If another process wrote a newer record (for example a revocation), that record is kept and judged instead. The check is compare-and-swap **at rename time**: the new content is written to a temp file, then the target is re-read immediately before the atomic rename, and the rename is aborted (temp file removed, newer state kept) if the target no longer holds the expected bytes or is gone. So a slow 503 / `lastAttemptAt` write can never overwrite a refund revocation or a deactivate removal, and a slow `license activate` re-checks the deactivation marker at that point too. No lock files are used, so only the gap between that final re-read and the rename system call itself remains (no network or other I/O in between). An `A11YGATE_LICENSE_KEY` that has no matching stored record is never written to disk.
+- Writes are conditional. Just before `resolveLicense` writes the cache (after a successful, invalid or failed check), it re-reads the file and writes only if the file still holds exactly the bytes it read before the request. If `a11ygate license deactivate` removed the file meanwhile, the stored license stays removed (the command sees no license, unless `A11YGATE_LICENSE_KEY` is set). If another process wrote a newer record (for example a revocation), that record is kept and judged instead. The check is compare-and-swap **at rename time**: the new content is written to a temp file, then the target is re-read immediately before the atomic rename, and the rename is aborted (temp file removed, newer state kept) if the target no longer holds the expected bytes or is gone. So a slow 503 / `lastAttemptAt` write can never overwrite a refund revocation or a deactivate removal, and a slow `license activate` re-checks the deactivation marker at that point too. That final re-read, compare and rename run under a cross-process lock (see below), so there is no gap left between them. An `A11YGATE_LICENSE_KEY` that has no matching stored record is never written to disk.
 - Free commands never read the cache or call the network.
 
 Constants live in `packages/cli/src/license-config.ts`; the gate is `packages/cli/src/entitlements.ts`, the only place that decides whether a command is paid.
@@ -84,6 +84,17 @@ compares both `license.json` and the `license.deactivated` marker, so a `deactiv
 is answering is detected even when there was no `license.json` at the start; it then stores nothing, prints
 "The license file changed during activation ... Re-run a11ygate license activate <key>." and exits 2. A later
 `activate` that starts after the deactivate (no change during its own request) stores the key as usual.
+
+Cross-process lock. Every write of `license.json` (the compare-and-swap in `resolveLicense` and
+`license activate`, including revocations, and `license deactivate`'s marker write + removal) holds
+`<config dir>/a11ygate/license.json.lock` for the re-read + compare + rename only. The lock file is created
+with `O_EXCL` (mode 0600) and contains the process id, a timestamp and a random nonce, never the key; it is
+removed afterwards, also after an error. A writer retries for up to 5 seconds (`LICENSE_LOCK_WAIT_MS`); a lock
+older than 15 seconds (`LICENSE_LOCK_STALE_MS`, a crashed process) is moved aside and removed only if it is
+still that same stale file. If the lock cannot be acquired in time the writer does not write (a refresh is
+judged from the file as it is; `deactivate` exits 2 and changes nothing). Invariant: a revoked
+(`valid:false`) or deactivated (removed) record can never be overwritten by a stale refresh or activation
+from another process.
 
 A definitive negative always wins (refund, chargeback, unknown key / hard 4xx). When `resolveLicense` or
 `license activate` gets one, it re-reads the file and overwrites it as invalid (compare-and-swap against the bytes

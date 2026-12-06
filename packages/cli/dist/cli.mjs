@@ -209,7 +209,7 @@ function groupSharedComponents(findings) {
 }
 
 // packages/cli/src/run.ts
-import { mkdir as mkdir12, readFile as readFile12, realpath as realpath3, stat as stat7, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
+import { mkdir as mkdir12, readFile as readFile12, realpath as realpath3, stat as stat8, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
 import path24 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -4013,7 +4013,7 @@ async function crawl(options) {
   const maxPages = options.pageLimit === void 0 ? clampPages(options.maxPages) : Math.min(1e3, Number.isFinite(options.pageLimit) ? Math.max(1, Math.floor(options.pageLimit)) : 1);
   const concurrency = Math.min(8, Math.max(1, Math.floor(options.concurrency ?? 1) || 1));
   const timeoutMs = Math.min(3e5, Math.max(1, options.timeoutMs ?? 3e4));
-  const sleep = options.sleep ?? defaultSleep;
+  const sleep2 = options.sleep ?? defaultSleep;
   const crawling = maxPages > 1;
   const queue = [];
   const seen = /* @__PURE__ */ new Set();
@@ -4031,27 +4031,27 @@ async function crawl(options) {
     skipped.push(entry);
   };
   const enqueue = (href, base, depth, from) => {
-    const link = classifyLink(href, base, origin);
-    if (!link.ok) {
-      skip({ url: link.url, reason: link.reason, ...from ? { from } : {} });
+    const link2 = classifyLink(href, base, origin);
+    if (!link2.ok) {
+      skip({ url: link2.url, reason: link2.reason, ...from ? { from } : {} });
       return;
     }
-    if (seen.has(link.url)) return;
+    if (seen.has(link2.url)) return;
     if (seen.size >= MAX_DISCOVERED_URLS) {
       skip({ url: start, reason: "discovery-cap" });
       return;
     }
-    seen.add(link.url);
+    seen.add(link2.url);
     let reason;
-    if (options.exclude?.some((g) => matchesGlob(link.url, g))) reason = "excluded";
-    else if (options.include?.length && !options.include.some((g) => matchesGlob(link.url, g))) reason = "not-included";
+    if (options.exclude?.some((g) => matchesGlob(link2.url, g))) reason = "excluded";
+    else if (options.include?.length && !options.include.some((g) => matchesGlob(link2.url, g))) reason = "not-included";
     else if (depth > (options.maxDepth ?? Infinity)) reason = "depth";
-    else if (!robotsAllowsUrl(options.robots, link.url)) reason = "robots";
+    else if (!robotsAllowsUrl(options.robots, link2.url)) reason = "robots";
     if (reason) {
-      skip({ url: link.url, reason, ...from ? { from } : {} });
+      skip({ url: link2.url, reason, ...from ? { from } : {} });
       return;
     }
-    queue.push({ url: link.url, depth });
+    queue.push({ url: link2.url, depth });
   };
   enqueue(start, start, 0);
   if (crawling) for (const seed of (options.seedUrls ?? []).slice(0, MAX_DISCOVERED_URLS)) enqueue(seed, start, 0);
@@ -4059,7 +4059,7 @@ async function crawl(options) {
   let gate = Promise.resolve();
   const visit = async (url) => {
     const turn = gate.then(async () => {
-      if (starts++ > 0 && options.delayMs > 0) await sleep(options.delayMs);
+      if (starts++ > 0 && options.delayMs > 0) await sleep2(options.delayMs);
     });
     gate = turn;
     await turn;
@@ -12125,7 +12125,7 @@ ${debugDetail(error)}`);
 
 // packages/cli/src/license.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { chmod, mkdir as mkdir11, readFile as readFile11, rename as fsRename2, unlink as unlink3 } from "node:fs/promises";
+import { chmod, link, mkdir as mkdir11, open, readFile as readFile11, rename as fsRename2, stat as stat7, unlink as unlink3 } from "node:fs/promises";
 import os2 from "node:os";
 import path23 from "node:path";
 
@@ -12219,6 +12219,60 @@ async function readLicenseCache(deps = {}) {
 }
 var LicenseCacheChanged = class extends Error {
 };
+var LICENSE_LOCK_WAIT_MS = 5e3;
+var LICENSE_LOCK_STALE_MS = 15e3;
+function licenseLockFile(deps = {}) {
+  return `${licenseCacheFile(deps)}.lock`;
+}
+var sleep = (ms) => new Promise((resolve) => {
+  setTimeout(resolve, ms);
+});
+async function takeOverStaleLock(lock, staleIno) {
+  const aside = `${lock}.stale.${process.pid}.${randomUUID2()}`;
+  try {
+    await fsRename2(lock, aside);
+  } catch {
+    return;
+  }
+  const moved = await stat7(aside).catch(() => void 0);
+  if (moved && moved.ino !== staleIno) await link(aside, lock).catch(() => {
+  });
+  await unlink3(aside).catch(() => {
+  });
+}
+async function withLicenseLock(deps, fn) {
+  const lock = licenseLockFile(deps);
+  await mkdir11(path23.dirname(lock), { recursive: true, mode: 448 });
+  const token = `${process.pid} ${(/* @__PURE__ */ new Date()).toISOString()} ${randomUUID2()}
+`;
+  const deadline = Date.now() + (deps.lockWaitMs ?? LICENSE_LOCK_WAIT_MS);
+  for (; ; ) {
+    try {
+      const handle = await open(lock, "wx", 384);
+      try {
+        await handle.writeFile(token, "utf8");
+      } finally {
+        await handle.close();
+      }
+      break;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
+    const held = await stat7(lock).catch(() => void 0);
+    if (held && Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS) {
+      await takeOverStaleLock(lock, held.ino);
+      continue;
+    }
+    if (Date.now() >= deadline) return { locked: false };
+    await sleep(5 + Math.floor(Math.random() * 20));
+  }
+  try {
+    return { locked: true, value: await fn() };
+  } finally {
+    if (await readRawOrUndefined(lock) === token) await unlink3(lock).catch(() => {
+    });
+  }
+}
 async function readRawOrUndefined(file) {
   try {
     return await readFile11(file, "utf8");
@@ -12235,8 +12289,12 @@ async function writeLicenseCacheIfUnchanged(cache, expectedRaw, deps = {}, still
       mode: 384,
       rename: async (from, to) => {
         await deps.beforeCacheRename?.();
-        if (await readRawOrUndefined(to) !== expectedRaw || stillCurrent && !await stillCurrent()) throw new LicenseCacheChanged();
-        await fsRename2(from, to);
+        const swapped = await withLicenseLock(deps, async () => {
+          if (await readRawOrUndefined(to) !== expectedRaw || stillCurrent && !await stillCurrent()) return false;
+          await fsRename2(from, to);
+          return true;
+        });
+        if (!swapped.locked || !swapped.value) throw new LicenseCacheChanged();
       }
     });
   } catch (error) {
@@ -12261,14 +12319,17 @@ async function removeLicenseCache(deps = {}) {
   const file = licenseCacheFile(deps);
   await mkdir11(path23.dirname(file), { recursive: true, mode: 448 });
   const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
-  await writeFileAtomic(licenseDeactivationMarkerFile(deps), `${JSON.stringify({ deactivatedAt: now.toISOString(), nonce: randomUUID2() })}
+  const result = await withLicenseLock(deps, async () => {
+    await writeFileAtomic(licenseDeactivationMarkerFile(deps), `${JSON.stringify({ deactivatedAt: now.toISOString(), nonce: randomUUID2() })}
 `, { mode: 384 });
-  try {
-    await unlink3(file);
-    return true;
-  } catch {
-    return false;
-  }
+    try {
+      await unlink3(file);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  return result.locked ? result.value : "locked";
 }
 function subscriptionOf(purchase) {
   return {
@@ -12535,6 +12596,10 @@ async function runLicense(argv2, io = {}) {
   }
   if (command === "deactivate") {
     const removed = await removeLicenseCache(io);
+    if (removed === "locked") {
+      stderr("The license file is locked by another a11ygate process. Nothing was removed. Try again in a few seconds.\n");
+      return end(stderr, 2);
+    }
     stdout(removed ? "Removed the stored license from this machine.\n" : "No stored license on this machine.\n");
     if (env.A11YGATE_LICENSE_KEY?.trim()) stdout("A11YGATE_LICENSE_KEY is still set in this environment.\n");
     return end(stdout, 0);
@@ -12590,7 +12655,7 @@ async function readDocuments(files, cwd) {
   for (const file of files) {
     const absolute = resolveInput(cwd, file);
     try {
-      const info = await stat7(absolute);
+      const info = await stat8(absolute);
       if (!info.isFile()) return { ok: false, error: `${file}: not a file.` };
       if (info.size === 0) return { ok: false, error: `${file}: The file is empty.` };
       if (info.size > MAX_AXE_JSON_BYTES) {
@@ -12749,7 +12814,7 @@ ${debugDetail(error)}`);
         if ((await lstat6(absolute).catch(() => null))?.isSymbolicLink()) throw new Error("Dangling symlinks are not safe output/input paths.");
         return path24.join(await realpath3(path24.dirname(absolute)).catch(() => path24.dirname(absolute)), path24.basename(absolute));
       });
-      const info = await stat7(absolute).catch(() => null);
+      const info = await stat8(absolute).catch(() => null);
       return { canonical: canonical2, inode: info ? `${info.dev}:${info.ino}` : null };
     };
     const inputs = await Promise.all([...options.current, ...options.baseline, ...options.manualEvidence ? [options.manualEvidence] : []].map(identify));
