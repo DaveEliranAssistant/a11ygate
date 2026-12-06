@@ -41,7 +41,7 @@ a11ygate license deactivate
 
 - `activate` verifies the key against the Full report product, then the Pro product, and stores the result.
 - `status` is offline: it prints the masked key, its source, tier, subscription state and last check.
-- `deactivate` removes the stored file. Gumroad has no public "release a seat" endpoint, so nothing is sent.
+- `deactivate` removes the stored file and always writes a sibling marker `<config dir>/a11ygate/license.deactivated` (a timestamp plus a random nonce, mode 0600), even when there was no stored file. The marker is never read as a license; `status` and gated commands ignore it. Gumroad has no public "release a seat" endpoint, so nothing is sent.
 - `A11YGATE_LICENSE_KEY` (for CI secrets) wins over the stored key. An environment-only key is verified on each gated run that has no matching cache and is not written to disk.
 - Keys are never printed in full: output shows `****` plus the last four characters.
 - The output of `activate`, `status` and `deactivate` (success and failure) ends with the standard disclaimer line.
@@ -80,8 +80,18 @@ Concurrent license commands: `resolveLicense` and `license activate` both write 
 holds what they read at the start. If the file changed meanwhile, `resolveLicense` judges the current on-disk
 record for the same key (env or stored key alike; a newer revocation wins over offline grace), and an env key
 whose record disappeared gets no offline grace (only a fresh successful verify entitles it). `license activate`
-stores nothing, prints "The license file changed during activation ... Re-run a11ygate license activate <key>."
-and exits 2.
+compares both `license.json` and the `license.deactivated` marker, so a `deactivate` that runs while Gumroad
+is answering is detected even when there was no `license.json` at the start; it then stores nothing, prints
+"The license file changed during activation ... Re-run a11ygate license activate <key>." and exits 2. A later
+`activate` that starts after the deactivate (no change during its own request) stores the key as usual.
+
+A definitive negative always wins (refund, chargeback, unknown key / hard 4xx). When `resolveLicense` or
+`license activate` gets one, it re-reads the file and overwrites it as invalid whenever it still holds a valid
+record for the same key, even if the bytes changed meanwhile (for example a concurrent 503 refresh only
+added `lastAttemptAt`, or another process wrote a fresh valid record). It does not write when the file was
+removed (deactivate wins, nothing is recreated), when the file now holds another key, or when the record is
+already invalid for that key (that record is kept and judged). The invalid call then returns not entitled
+with the Gumroad reason, never offline grace.
 
 Tests and `npm run samples`: every CLI they spawn gets a freshly verified fake Pro record (verifiedAt = the
 step's clock) in a private config dir, so no verify call is needed when enforcement is on, and preloads

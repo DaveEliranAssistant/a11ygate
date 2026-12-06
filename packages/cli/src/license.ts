@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,9 +114,32 @@ export async function writeLicenseCache(cache: LicenseCache, deps: LicenseDeps =
   await chmod(file, 0o600).catch(() => {});
 }
 
-export async function removeLicenseCache(deps: LicenseDeps = {}): Promise<boolean> {
+/**
+ * Sibling marker written by every `license deactivate` (even when there was no license.json), with a fresh
+ * nonce each time. `license activate` compares it before and after the Gumroad request, so a deactivate that
+ * ran mid-flight is detected even when license.json did not exist at the start. Readers never use it as a
+ * license: license.json alone holds the stored license.
+ */
+export function licenseDeactivationMarkerFile(deps: LicenseDeps = {}): string {
+  return path.join(path.dirname(licenseCacheFile(deps)), 'license.deactivated');
+}
+
+async function readDeactivationMarker(deps: LicenseDeps): Promise<string | undefined> {
   try {
-    await unlink(licenseCacheFile(deps));
+    return await readFile(licenseDeactivationMarkerFile(deps), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Removes license.json (returns whether it existed) and always leaves a fresh deactivation marker. */
+export async function removeLicenseCache(deps: LicenseDeps = {}): Promise<boolean> {
+  const file = licenseCacheFile(deps);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const now = (deps.now ?? (() => new Date()))();
+  await writeFileAtomic(licenseDeactivationMarkerFile(deps), `${JSON.stringify({ deactivatedAt: now.toISOString(), nonce: randomUUID() })}\n`, { mode: 0o600 });
+  try {
+    await unlink(file);
     return true;
   } catch {
     return false;
@@ -261,6 +285,8 @@ export type ResolvedLicense =
  * if the file still holds exactly the bytes read at the start. If `license deactivate` removed it, or
  * another process wrote a newer record while the verify request was in flight, nothing is written and
  * the result is judged from the current file instead (see docs/licensing.md for the remaining window).
+ * Exception: a definitive invalid answer (unknown key, refund, chargeback, hard 4xx) overwrites a changed
+ * file that still holds a valid record for the same key (e.g. a concurrent 503 only added lastAttemptAt).
  */
 export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLicense> {
   const env = deps.env ?? process.env;
@@ -330,8 +356,23 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
   }
   if (result.kind === 'invalid') {
     if (cache) {
-      const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
-      if (changed && changed !== 'gone') return changed;
+      // A definitive negative wins over a concurrent lastAttemptAt-only update or any still-valid record for
+      // the same key. It never recreates a removed file (deactivate wins), never touches another key's record
+      // and keeps an on-disk record that is already invalid for this key.
+      const current = await readLicenseCacheRaw(deps);
+      const onDisk = current.cache;
+      if (current.raw === startRaw) {
+        await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {});
+        return { kind: 'not-entitled', key, source, reason: result.reason };
+      }
+      if (!onDisk) return envKey ? { kind: 'not-entitled', key, source, reason: result.reason } : { kind: 'none' };
+      if (onDisk.key !== key) {
+        const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
+        if (changed && changed !== 'gone') return changed;
+        return { kind: 'not-entitled', key, source, reason: result.reason };
+      }
+      if (!onDisk.valid) return judge(onDisk);
+      await writeLicenseCache(invalidatedCache(onDisk, result.reason, now), deps).catch(() => {});
     }
     return { kind: 'not-entitled', key, source, reason: result.reason };
   }
@@ -397,10 +438,14 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
       return end(stdout, 0);
     }
     const { raw: startRaw, cache: known } = await readLicenseCacheRaw(io);
+    const startMarker = await readDeactivationMarker(io);
     const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : undefined });
     // Conditional write: if another license command (e.g. deactivate) changed the file while Gumroad was
     // answering, nothing is written and the user re-runs activate. The key is never printed.
-    const changedDuringActivation = async (): Promise<boolean> => (await readLicenseCacheRaw(io)).raw !== startRaw;
+    // Both license.json and the deactivation marker are compared: a deactivate always rewrites the marker,
+    // so it is detected even when license.json did not exist when activate started.
+    const changedDuringActivation = async (): Promise<boolean> =>
+      (await readLicenseCacheRaw(io)).raw !== startRaw || (await readDeactivationMarker(io)) !== startMarker;
     const LICENSE_FILE_CHANGED = 'The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n';
     if (result.kind === 'ok') {
       const record = cacheFromVerify(key, result, now);
@@ -416,9 +461,11 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
       return end(stdout, 0);
     }
     if (result.kind === 'invalid') {
-      // A now-invalid key must not keep a previously valid cache for the same key.
+      // A now-invalid key must not keep a previously valid cache for the same key, even if a concurrent
+      // refresh only added lastAttemptAt meanwhile. A removed file stays removed; another key's record and
+      // an already-invalid record for this key are kept.
       const stored = await readLicenseCache(io);
-      if (stored && stored.key === key && !(await changedDuringActivation())) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
+      if (stored && stored.key === key && stored.valid) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
     }
     stderr(result.kind === 'invalid'
       ? `License ${maskKey(key)} was not activated: ${result.reason}.\n`

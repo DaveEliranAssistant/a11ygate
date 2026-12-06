@@ -12084,6 +12084,7 @@ ${debugDetail(error)}`);
 }
 
 // packages/cli/src/license.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { chmod, mkdir as mkdir11, readFile as readFile11, unlink as unlink3 } from "node:fs/promises";
 import os2 from "node:os";
 import path23 from "node:path";
@@ -12184,9 +12185,24 @@ async function writeLicenseCache(cache, deps = {}) {
   await chmod(file, 384).catch(() => {
   });
 }
-async function removeLicenseCache(deps = {}) {
+function licenseDeactivationMarkerFile(deps = {}) {
+  return path23.join(path23.dirname(licenseCacheFile(deps)), "license.deactivated");
+}
+async function readDeactivationMarker(deps) {
   try {
-    await unlink3(licenseCacheFile(deps));
+    return await readFile11(licenseDeactivationMarkerFile(deps), "utf8");
+  } catch {
+    return void 0;
+  }
+}
+async function removeLicenseCache(deps = {}) {
+  const file = licenseCacheFile(deps);
+  await mkdir11(path23.dirname(file), { recursive: true, mode: 448 });
+  const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
+  await writeFileAtomic(licenseDeactivationMarkerFile(deps), `${JSON.stringify({ deactivatedAt: now.toISOString(), nonce: randomUUID2() })}
+`, { mode: 384 });
+  try {
+    await unlink3(file);
     return true;
   } catch {
     return false;
@@ -12328,8 +12344,22 @@ async function resolveLicense(deps = {}) {
   }
   if (result.kind === "invalid") {
     if (cache) {
-      const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
-      if (changed && changed !== "gone") return changed;
+      const current = await readLicenseCacheRaw(deps);
+      const onDisk = current.cache;
+      if (current.raw === startRaw) {
+        await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {
+        });
+        return { kind: "not-entitled", key, source, reason: result.reason };
+      }
+      if (!onDisk) return envKey ? { kind: "not-entitled", key, source, reason: result.reason } : { kind: "none" };
+      if (onDisk.key !== key) {
+        const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
+        if (changed && changed !== "gone") return changed;
+        return { kind: "not-entitled", key, source, reason: result.reason };
+      }
+      if (!onDisk.valid) return judge(onDisk);
+      await writeLicenseCache(invalidatedCache(onDisk, result.reason, now), deps).catch(() => {
+      });
     }
     return { kind: "not-entitled", key, source, reason: result.reason };
   }
@@ -12389,8 +12419,9 @@ async function runLicense(argv2, io = {}) {
       return end(stdout, 0);
     }
     const { raw: startRaw, cache: known } = await readLicenseCacheRaw(io);
+    const startMarker = await readDeactivationMarker(io);
     const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : void 0 });
-    const changedDuringActivation = async () => (await readLicenseCacheRaw(io)).raw !== startRaw;
+    const changedDuringActivation = async () => (await readLicenseCacheRaw(io)).raw !== startRaw || await readDeactivationMarker(io) !== startMarker;
     const LICENSE_FILE_CHANGED = "The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n";
     if (result.kind === "ok") {
       const record = cacheFromVerify(key, result, now);
@@ -12409,7 +12440,7 @@ async function runLicense(argv2, io = {}) {
     }
     if (result.kind === "invalid") {
       const stored = await readLicenseCache(io);
-      if (stored && stored.key === key && !await changedDuringActivation()) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
+      if (stored && stored.key === key && stored.valid) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
     }
     stderr(result.kind === "invalid" ? `License ${maskKey(key)} was not activated: ${result.reason}.
 ` : `License ${maskKey(key)} was not activated: ${result.reason}. Try again later.
