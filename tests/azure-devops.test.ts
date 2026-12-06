@@ -1,5 +1,5 @@
 import { chromiumAvailable } from './chromium-available';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -13,7 +13,7 @@ import { runEvidence } from '@/packages/cli/src/evidence';
 import { runScan } from '@/packages/cli/src/scan';
 import { minimalResult } from './helpers';
 import { blockNetwork } from './network-guard';
-import { seedProLicense } from './license-fixture';
+import { runWithEnforcementOn, seedProLicense } from './license-fixture';
 
 // Task names and inputs were authored from Microsoft's task reference pages, cited in the template:
 //   https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-node-v1
@@ -164,6 +164,21 @@ describe('template step scripts executed in-process (no drift, no network)', () 
         expect(await runScan(scanArgv.slice(1), { ...io, engine, fetch }), failOn).toBe(expected);
         const packArgv = argvOf(render(stepNamed('a11ygateEvidence').script!));
         expect(packArgv.slice(0, 2)).toEqual(['evidence', 'pack']);
+        // --if-licensed (A11Y-R99): a locked paid export is skipped with exit 0, so a clean free scan job never fails on it.
+        expect(packArgv.at(-1)).toBe('--if-licensed');
+        if (failOn === 'none') {
+          const zip = path.join(cwd, 'a11y/a11ygate-evidence.zip');
+          const unlicensed = await runWithEnforcementOn(packArgv, cwd, path.join(cwd, '.cfg-none'), false);
+          expect(unlicensed.code, unlicensed.stderr).toBe(0);
+          expect(unlicensed.stderr).toContain('Skipped a11ygate evidence pack');
+          expect(unlicensed.stderr).toContain(AUTOMATED_TESTING_DISCLAIMER);
+          expect(existsSync(zip)).toBe(false);
+          expect((await runWithEnforcementOn(packArgv.filter(a => a !== '--if-licensed'), cwd, path.join(cwd, '.cfg-none'), false)).code).toBe(2);
+          const licensed = await runWithEnforcementOn(packArgv, cwd, path.join(cwd, '.cfg-pro'), true);
+          expect(licensed.code, licensed.stderr).toBe(0);
+          expect((await stat(zip)).isFile()).toBe(true);
+          await rm(zip);
+        }
         const errs: string[] = [];
         expect(await runEvidence(packArgv.slice(1), { ...io, stderr: (s: string) => errs.push(s), gitHead: async () => null }), errs.join('')).toBe(0);
         const published = steps().filter((s) => s.task?.startsWith('Publish'));

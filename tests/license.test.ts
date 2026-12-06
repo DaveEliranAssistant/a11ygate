@@ -11,7 +11,7 @@ import { displayTiers } from '@/lib/paid-tiers';
 import { PaidTiers } from '@/components/PaidTiers';
 import { checkEntitlement, gatedFeature } from '@/packages/cli/src/entitlements';
 import {
-  licenseCacheFile, maskKey, readLicenseCache, resolveLicense, subscriptionActive, verifyLicense, writeLicenseCache, type LicenseCache,
+  licenseCacheFile, maskKey, readLicenseCache, resolveLicense, runLicense, subscriptionActive, verifyLicense, writeLicenseCache, type LicenseCache,
 } from '@/packages/cli/src/license';
 import { GUMROAD_VERIFY_URL, TIERS_CONFIG, isConfigured, isEnforced, type TiersConfig } from '@/packages/cli/src/license-config';
 import { helpText } from '@/packages/cli/src/help';
@@ -550,6 +550,8 @@ describe('resolveLicense cache, grace and precedence', () => {
 
 describe('resolveLicense never overwrites a newer cache state (A11Y-R99)', () => {
   /** A fake Gumroad whose answer is held until `release` is called. */
+  const heldGumroadNow = (answer: () => Response) => (async () => answer()) as unknown as typeof fetch;
+
   function heldGumroad(answer: () => Response) {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -720,6 +722,76 @@ describe('resolveLicense never overwrites a newer cache state (A11Y-R99)', () =>
     expect(out.stderr).toContain(reason);
     expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: false, invalidReason: reason });
     expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}), now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason });
+  });
+
+  it('compare-and-swap at rename time: a paused 503 write never restores a refunded license', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    let reached!: () => void;
+    const atRename = new Promise<void>(resolve => { reached = resolve; });
+    let resume!: () => void;
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    // The 503 refresh writes its temp file, then pauses right before the rename (after its earlier re-read).
+    const pendingUnavailable = resolveLicense({
+      env, config: LIVE, fetch: gumroad({}, [], '5xx'), now: () => NOW,
+      beforeCacheRename: async () => { reached(); await paused; },
+    });
+    await atRename;
+    expect(await readLicenseCache({ env })).toMatchObject({ valid: true });
+    expect((await readLicenseCache({ env }))?.lastAttemptAt).toBeUndefined();
+    // A refund lands while the 503 write is paused.
+    const refunded = gumroad({ 'prod-report': { [REPORT_KEY]: { refunded: true } } });
+    expect(await resolveLicense({ env, config: LIVE, fetch: refunded, now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason: 'this purchase was refunded' });
+    resume();
+    expect(await pendingUnavailable).toMatchObject({ kind: 'not-entitled', reason: 'this purchase was refunded' });
+    const onDisk = await readLicenseCache({ env });
+    expect(onDisk).toMatchObject({ key: REPORT_KEY, valid: false, invalidReason: 'this purchase was refunded' });
+    expect(onDisk?.lastAttemptAt).toBeUndefined();
+    const calls: Call[] = [];
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}, calls), now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason: 'this purchase was refunded' });
+    expect(calls).toEqual([]);
+  });
+
+  it('compare-and-swap at rename time: a paused first-time activate never undoes a deactivate', async () => {
+    let reached!: () => void;
+    const atRename = new Promise<void>(resolve => { reached = resolve; });
+    let resume!: () => void;
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    let out = '';
+    let err = '';
+    const pending = runLicense(['activate', REPORT_KEY], {
+      env, config: LIVE, fetch: SELLER, now: () => NOW, stdout: c => { out += c; }, stderr: c => { err += c; },
+      beforeCacheRename: async () => { reached(); await paused; },
+    });
+    await atRename;
+    expect((await cli(['license', 'deactivate'])).code).toBe(0);
+    resume();
+    expect(await pending).toBe(2);
+    expect(err).toContain('The license file changed during activation');
+    expect(`${out}${err}`).not.toContain(REPORT_KEY);
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+  });
+
+  it('env-key lookup starting with NO cache revokes a valid record for that key stored while verifying', async () => {
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+    const held = heldGumroad(() => Response.json({ success: true, purchase: { refunded: true, chargebacked: false } }));
+    const pending = resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: held.fetchFn, now: () => NOW });
+    await held.inFlight;
+    // Meanwhile `license activate` stores a valid record for the same key.
+    expect((await cli(['license', 'activate', REPORT_KEY])).code).toBe(0);
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: true });
+    held.release();
+    expect(await pending).toMatchObject({ kind: 'not-entitled', source: 'env', reason: 'this purchase was refunded' });
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, valid: false, invalidReason: 'this purchase was refunded' });
+    expect(await resolveLicense({ env, config: LIVE, fetch: gumroad({}), now: () => NOW })).toMatchObject({ kind: 'not-entitled', reason: 'this purchase was refunded' });
+  });
+
+  it('env-key lookup with a refund never creates a file or replaces another key\'s record', async () => {
+    const answer = () => Response.json({ success: true, purchase: { refunded: true, chargebacked: false } });
+    expect(await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: heldGumroadNow(answer), now: () => NOW })).toMatchObject({ kind: 'not-entitled' });
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+    await writeLicenseCache(cacheRecord({ key: PRO_KEY, tier: 'pro', productId: 'prod-pro' }), { env });
+    expect(await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: heldGumroadNow(answer), now: () => NOW })).toMatchObject({ kind: 'not-entitled' });
+    expect(await readLicenseCache({ env })).toMatchObject({ key: PRO_KEY, valid: true });
   });
 
   it('an env-only key with no cache is still never written to disk', async () => {

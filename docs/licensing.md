@@ -71,7 +71,7 @@ The cache file is `$XDG_CONFIG_HOME/a11ygate/license.json`, `%APPDATA%\a11ygate\
 - If Gumroad cannot be reached (network error, timeout or HTTP 5xx), a successful check younger than 7 days (`LICENSE_OFFLINE_GRACE_DAYS`) is honoured. Older, or never verified on this machine: the command is refused with the reason.
 - A failed refresh is recorded as `lastAttemptAt` in the cache file. Gated commands then ask Gumroad again at most once every 24 hours (`LICENSE_RETRY_BACKOFF_MS`), both while the 7-day grace still applies (the command runs offline) and after it expired (the command is refused with the reason). Invocations in between make no network call. A successful check clears `lastAttemptAt`.
 - To force a re-check (for example after renewing a subscription), run `a11ygate license activate <key>`: it always verifies with Gumroad.
-- Writes are conditional. Just before `resolveLicense` writes the cache (after a successful, invalid or failed check), it re-reads the file and writes only if the file still holds exactly the bytes it read before the request. If `a11ygate license deactivate` removed the file meanwhile, the stored license stays removed (the command sees no license, unless `A11YGATE_LICENSE_KEY` is set). If another process wrote a newer record (for example a revocation), that record is kept and judged instead. A tiny window remains between that re-read and the atomic rename (no lock files are used): a deactivate or write landing in those few microseconds can still be overwritten once; the next check corrects it within 24 hours. An `A11YGATE_LICENSE_KEY` that has no matching stored record is never written to disk.
+- Writes are conditional. Just before `resolveLicense` writes the cache (after a successful, invalid or failed check), it re-reads the file and writes only if the file still holds exactly the bytes it read before the request. If `a11ygate license deactivate` removed the file meanwhile, the stored license stays removed (the command sees no license, unless `A11YGATE_LICENSE_KEY` is set). If another process wrote a newer record (for example a revocation), that record is kept and judged instead. The check is compare-and-swap **at rename time**: the new content is written to a temp file, then the target is re-read immediately before the atomic rename, and the rename is aborted (temp file removed, newer state kept) if the target no longer holds the expected bytes or is gone. So a slow 503 / `lastAttemptAt` write can never overwrite a refund revocation or a deactivate removal, and a slow `license activate` re-checks the deactivation marker at that point too. No lock files are used, so only the gap between that final re-read and the rename system call itself remains (no network or other I/O in between). An `A11YGATE_LICENSE_KEY` that has no matching stored record is never written to disk.
 - Free commands never read the cache or call the network.
 
 Constants live in `packages/cli/src/license-config.ts`; the gate is `packages/cli/src/entitlements.ts`, the only place that decides whether a command is paid.
@@ -86,8 +86,10 @@ is answering is detected even when there was no `license.json` at the start; it 
 `activate` that starts after the deactivate (no change during its own request) stores the key as usual.
 
 A definitive negative always wins (refund, chargeback, unknown key / hard 4xx). When `resolveLicense` or
-`license activate` gets one, it re-reads the file and overwrites it as invalid whenever it still holds a valid
-record for the same key, even if the bytes changed meanwhile (for example a concurrent 503 refresh only
+`license activate` gets one, it re-reads the file and overwrites it as invalid (compare-and-swap against the bytes
+just read, retried if they change again) whenever it still holds a valid record for the same key. This holds
+even for an `A11YGATE_LICENSE_KEY` lookup that started with no file, if `license activate` stored that key
+while the check was in flight; even if the bytes changed meanwhile (for example a concurrent 503 refresh only
 added `lastAttemptAt`, or another process wrote a fresh valid record). It does not write when the file was
 removed (deactivate wins, nothing is recreated), when the file now holds another key, or when the record is
 already invalid for that key (that record is kept and judged). The invalid call then returns not entitled
@@ -101,6 +103,8 @@ any non-localhost fetch (for example to Gumroad).
 ## When a command is locked
 
 The command exits 2 and prints what is locked, the tier and price, the buy URL from the config, `a11ygate license activate <key>`, and the standard disclaimer.
+
+`a11ygate evidence pack --if-licensed` is the exception used by the Azure Pipelines and CircleCI templates: when the pack is locked it prints a one-line skip note (tier, price, buy URL, activate hint) plus the disclaimer and exits 0, so a job whose free scan passed does not fail on the paid export. With a license, or while enforcement is off, the pack runs exactly as without the flag. The scan step is unchanged and still fails the job on findings or setup errors. (The Bitbucket script already tolerates a failed pack.)
 
 ## Web pricing page
 

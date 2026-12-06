@@ -14,7 +14,7 @@ import { runEvidence } from '@/packages/cli/src/evidence';
 import { runScan } from '@/packages/cli/src/scan';
 import { minimalResult } from './helpers';
 import { blockNetwork } from './network-guard';
-import { seedProLicense } from './license-fixture';
+import { runWithEnforcementOn, seedProLicense } from './license-fixture';
 
 // Keys and parameter types were authored from CircleCI's configuration reference, cited in the config:
 //   https://circleci.com/docs/reference/configuration-reference/
@@ -154,6 +154,25 @@ function bash(script: string, cwd: string, env: Record<string, string> = {}, pre
     child.once('exit', resolve);
   });
 }
+/**
+ * A11Y-R99: with enforcement on (test config) and NO license, the job's exact evidence argv exits 0 with a
+ * short skip note and writes no zip, so a clean scan still passes the job; the same argv without
+ * --if-licensed would exit 2. With a Pro license the pack is written as before.
+ */
+async function unlicensedAndLicensedPack(argv: string[], cwd: string) {
+  const zip = path.join(cwd, 'a11y/a11ygate-evidence.zip');
+  await rm(zip, { force: true });
+  const unlicensed = await runWithEnforcementOn(argv, cwd, path.join(cwd, '.cfg-none'), false);
+  expect(unlicensed.code, unlicensed.stderr).toBe(0);
+  expect(unlicensed.stderr).toContain('Skipped a11ygate evidence pack');
+  expect(unlicensed.stderr).toContain(AUTOMATED_TESTING_DISCLAIMER);
+  expect(existsSync(zip)).toBe(false);
+  expect((await runWithEnforcementOn(argv.filter(a => a !== '--if-licensed'), cwd, path.join(cwd, '.cfg-none'), false)).code).toBe(2);
+  const licensed = await runWithEnforcementOn(argv, cwd, path.join(cwd, '.cfg-pro'), true);
+  expect(licensed.code, licensed.stderr).toBe(0);
+  expect((await stat(zip)).isFile()).toBe(true);
+}
+
 const hasBash = spawnSync('/bin/bash', ['-c', 'true']).status === 0;
 
 describe.skipIf(!hasBash)('job run commands executed by bash with the CLI in-process (no drift, no network)', () => {
@@ -201,10 +220,12 @@ describe.skipIf(!hasBash)('job run commands executed by bash with the CLI in-pro
       expect(await captureArgv(render(runNamed('A11yGate: scan').command, { baseline: 'missing.json' }), cwd)).toEqual({ code: 2, argv: null });
 
       const pack = await captureArgv(render(runNamed('A11yGate: evidence').command), cwd);
-      expect(pack.argv).toEqual(['evidence', 'pack', '--from', 'a11y', '--out', 'a11y/a11ygate-evidence.zip', '--commit', SHA]);
+      // --if-licensed (A11Y-R99): a locked paid export is skipped with exit 0, so a clean free scan job never fails on it.
+      expect(pack.argv).toEqual(['evidence', 'pack', '--from', 'a11y', '--out', 'a11y/a11ygate-evidence.zip', '--commit', SHA, '--if-licensed']);
       const errs: string[] = [];
       expect(await runEvidence(pack.argv!.slice(1), { ...io, stderr: (s: string) => errs.push(s), gitHead: async () => null }), errs.join('')).toBe(0);
 
+      await unlicensedAndLicensedPack(pack.argv!, cwd);
       const store = Object.fromEntries(steps().filter(([k]) => k.startsWith('store_'))) as Record<string, Record<string, string>>;
       expect(await readFile(path.join(cwd, render(store.store_test_results!.path!)), 'utf8')).toContain('<testsuite');
       const artifactDir = path.join(cwd, render(store.store_artifacts!.path!));

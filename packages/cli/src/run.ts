@@ -177,7 +177,7 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
   if (argv[0] === 'license') return runLicense(argv.slice(1), { ...io.license, env: io.env, now: io.now, stdout, stderr });
   // Paid-tier gate (A11Y-R99): a no-op for free commands and while the tier config holds placeholders.
   const entitlement = await checkEntitlement(argv, { ...io.license, env: io.env, now: io.now });
-  if (!entitlement.allowed) { stderr(entitlement.message); return 2; }
+  if (!entitlement.allowed) { stderr(entitlement.message); return entitlement.skip ? 0 : 2; }
 
   if (argv[0] === 'init') return runInit(argv.slice(1), io);
   if (argv[0] === 'doctor') return runDoctor(argv.slice(1), io);

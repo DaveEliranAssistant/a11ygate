@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, unlink } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename as fsRename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
@@ -51,6 +51,8 @@ export type LicenseDeps = {
   now?: () => Date;
   platform?: NodeJS.Platform;
   config?: TiersConfig;
+  /** Test seam: awaited just before the compare-and-swap check that precedes the cache file rename. */
+  beforeCacheRename?: () => Promise<void>;
 };
 
 type GumroadPurchase = {
@@ -112,6 +114,45 @@ export async function writeLicenseCache(cache: LicenseCache, deps: LicenseDeps =
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await writeFileAtomic(file, `${JSON.stringify(cache, null, 2)}\n`, { mode: 0o600 });
   await chmod(file, 0o600).catch(() => {});
+}
+
+class LicenseCacheChanged extends Error {}
+
+async function readRawOrUndefined(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Compare-and-swap write of the cache file. The new content goes to a temp file; then, immediately before
+ * the atomic rename (after the `beforeCacheRename` test seam), the target is re-read. The rename happens only
+ * if the target still holds exactly `expectedRaw` (undefined = the file must not exist) and `stillCurrent`
+ * (if given) agrees. Otherwise nothing is written and false is returned, so a newer state (a revocation, a
+ * deactivate removal) always stays in place. Other I/O errors are thrown.
+ */
+export async function writeLicenseCacheIfUnchanged(
+  cache: LicenseCache, expectedRaw: string | undefined, deps: LicenseDeps = {}, stillCurrent?: () => Promise<boolean>,
+): Promise<boolean> {
+  const file = licenseCacheFile(deps);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    await writeFileAtomic(file, `${JSON.stringify(cache, null, 2)}\n`, {
+      mode: 0o600,
+      rename: async (from, to) => {
+        await deps.beforeCacheRename?.();
+        if ((await readRawOrUndefined(to)) !== expectedRaw || (stillCurrent && !(await stillCurrent()))) throw new LicenseCacheChanged();
+        await fsRename(from, to);
+      },
+    });
+  } catch (error) {
+    if (error instanceof LicenseCacheChanged) return false;
+    throw error;
+  }
+  await chmod(file, 0o600).catch(() => {});
+  return true;
 }
 
 /**
@@ -315,11 +356,9 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
    * record (deleted, or replaced by another key): only a fresh successful verify may entitle it then.
    */
   const writeIfUnchanged = async (record: LicenseCache): Promise<ResolvedLicense | 'gone' | undefined> => {
+    // Compare-and-swap at rename time; an unrelated I/O error is ignored as before (treated as written).
+    if (await writeLicenseCacheIfUnchanged(record, startRaw, deps).catch(() => true)) return undefined;
     const current = await readLicenseCacheRaw(deps);
-    if (current.raw === startRaw) {
-      await writeLicenseCache(record, deps).catch(() => {});
-      return undefined;
-    }
     const onDisk = current.cache;
     if (!onDisk || (envKey && onDisk.key !== envKey)) {
       // Deactivated (or replaced by another key) while verifying.
@@ -355,26 +394,25 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
     return judge(record);
   }
   if (result.kind === 'invalid') {
-    if (cache) {
-      // A definitive negative wins over a concurrent lastAttemptAt-only update or any still-valid record for
-      // the same key. It never recreates a removed file (deactivate wins), never touches another key's record
-      // and keeps an on-disk record that is already invalid for this key.
+    // A definitive negative revokes whatever valid record for the same key is on disk NOW, whether this call
+    // started with a cache or not (e.g. an env-key lookup while `license activate` stored the same key, or a
+    // concurrent 503 that only added lastAttemptAt). Every write is compare-and-swap against the bytes just
+    // re-read, retried if they change again. It never recreates a removed file (deactivate wins), never
+    // touches another key's record, and keeps a newer invalid record for this key.
+    const notEntitled: ResolvedLicense = { kind: 'not-entitled', key, source, reason: result.reason };
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       const current = await readLicenseCacheRaw(deps);
       const onDisk = current.cache;
-      if (current.raw === startRaw) {
-        await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {});
-        return { kind: 'not-entitled', key, source, reason: result.reason };
-      }
-      if (!onDisk) return envKey ? { kind: 'not-entitled', key, source, reason: result.reason } : { kind: 'none' };
+      if (!onDisk) return envKey || current.raw === startRaw ? notEntitled : { kind: 'none' };
       if (onDisk.key !== key) {
-        const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
-        if (changed && changed !== 'gone') return changed;
-        return { kind: 'not-entitled', key, source, reason: result.reason };
+        if (envKey) return notEntitled;
+        const changed = await writeIfUnchanged(invalidatedCache(onDisk, result.reason, now));
+        return changed && changed !== 'gone' ? changed : notEntitled;
       }
-      if (!onDisk.valid) return judge(onDisk);
-      await writeLicenseCache(invalidatedCache(onDisk, result.reason, now), deps).catch(() => {});
+      if (!onDisk.valid && current.raw !== startRaw) return judge(onDisk);
+      if (await writeLicenseCacheIfUnchanged(invalidatedCache(onDisk, result.reason, now), current.raw, deps).catch(() => true)) return notEntitled;
     }
-    return { kind: 'not-entitled', key, source, reason: result.reason };
+    return notEntitled;
   }
   if (cache) {
     const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
@@ -449,11 +487,12 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
     const LICENSE_FILE_CHANGED = 'The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n';
     if (result.kind === 'ok') {
       const record = cacheFromVerify(key, result, now);
-      if (await changedDuringActivation()) {
+      // Checked again at rename time (compare-and-swap), so a deactivate that lands after this check still wins.
+      if (await changedDuringActivation()
+        || !(await writeLicenseCacheIfUnchanged(record, startRaw, io, async () => (await readDeactivationMarker(io)) === startMarker))) {
         stderr(LICENSE_FILE_CHANGED);
         return end(stderr, 2);
       }
-      await writeLicenseCache(record, io);
       const active = effectiveTier(record, now);
       stdout(`Activated ${tierName(result.tier, config)} license ${maskKey(key)}.\n`);
       if (!active) stdout('The Pro subscription is cancelled, failed or ended, so Pro commands stay locked.\n');
@@ -464,8 +503,12 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
       // A now-invalid key must not keep a previously valid cache for the same key, even if a concurrent
       // refresh only added lastAttemptAt meanwhile. A removed file stays removed; another key's record and
       // an already-invalid record for this key are kept.
-      const stored = await readLicenseCache(io);
-      if (stored && stored.key === key && stored.valid) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const current = await readLicenseCacheRaw(io);
+        const stored = current.cache;
+        if (!stored || stored.key !== key || !stored.valid) break;
+        if (await writeLicenseCacheIfUnchanged(invalidatedCache(stored, result.reason, now), current.raw, io)) break;
+      }
     }
     stderr(result.kind === 'invalid'
       ? `License ${maskKey(key)} was not activated: ${result.reason}.\n`

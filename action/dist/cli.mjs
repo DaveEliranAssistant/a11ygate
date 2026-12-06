@@ -7344,7 +7344,7 @@ function evidenceHelpText() {
   return `a11ygate evidence pack \u2014 bundle one scan's outputs into a single zip
 
 Usage:
-  a11ygate evidence pack --from <scan-out-dir> [--out <file.zip>] [--commit <sha>]
+  a11ygate evidence pack --from <scan-out-dir> [--out <file.zip>] [--commit <sha>] [--if-licensed]
 
 Options:
   --from <dir>     The --out-dir of an a11ygate scan (must contain a11ygate-scan.json).
@@ -7353,6 +7353,8 @@ Options:
                    if neither is available the manifest records it as unavailable.
                    Inside a git work tree the commit time (git log -1 --format=%cI) and,
                    for the checked-out HEAD, the branch are recorded too.
+  --if-licensed    For CI templates: when paid-tier enforcement is on and this machine has no
+                   license for the evidence pack, print a short note and exit 0 instead of 2.
 
 The pack contains report.md and report.html (scope, what automated testing cannot cover,
 disclaimer), scan/ (JSON, Markdown, HTML, SARIF, JUnit), engines/<id>.json and screenshots/
@@ -7372,6 +7374,10 @@ function parseEvidenceArgs(argv2) {
     const token = argv2[index] ?? "";
     const eq = token.indexOf("=");
     const name = eq === -1 ? token : token.slice(0, eq);
+    if (token === "--if-licensed") {
+      options.ifLicensed = true;
+      continue;
+    }
     if (name !== "--from" && name !== "--out" && name !== "--commit") {
       return { ok: false, error: token.startsWith("-") ? `Unknown evidence option ${token}.` : `Unexpected argument ${token}.` };
     }
@@ -8727,7 +8733,7 @@ import path16 from "node:path";
 import { createInterface as createInterface3 } from "node:readline/promises";
 
 // integrations/azure-devops/a11ygate.yml
-var a11ygate_default = "# A11yGate step template for Azure Pipelines.\n# Automated testing only. Not a WCAG audit, certification or legal advice.\n#\n# Reference a reviewed copy from a repository you own (see docs/integrations/azure-devops.md):\n#   steps:\n#     - template: integrations/azure-devops/a11ygate.yml@a11ygate\n#       parameters:\n#         url: 'http://127.0.0.1:3000'\n#\n# Scan only a local or explicitly authorized application. Start it in an earlier step.\n# Steps use `script:`, which runs bash on Linux/macOS and cmd.exe on Windows; every\n# command below is written to behave the same in both shells.\nparameters:\n  - name: url\n    type: string\n    default: 'http://127.0.0.1:3000'\n  - name: failOn\n    type: string\n    default: serious\n    values: [minor, moderate, serious, critical, none]\n  - name: crawl\n    type: number\n    default: 1\n  - name: outDir\n    type: string\n    default: a11y\n  - name: nodeVersion\n    type: string\n    default: '22.x'\n  - name: installCommand\n    type: string\n    default: 'npm ci'\n  - name: installBrowsers\n    type: boolean\n    default: true\n  - name: artifactName\n    type: string\n    default: a11ygate\n\nsteps:\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-node-v1\n  # The version is always passed explicitly; the task's own default (10.x) is never used.\n  - task: UseNode@1\n    displayName: 'A11yGate: use Node.js'\n    inputs:\n      versionSource: spec\n      version: '${{ parameters.nodeVersion }}'\n      checkLatest: false\n\n  - script: ${{ parameters.installCommand }}\n    displayName: 'A11yGate: install dependencies'\n\n  - ${{ if eq(parameters.installBrowsers, true) }}:\n      - script: npx --no-install playwright install --with-deps chromium\n        displayName: 'A11yGate: install Chromium'\n\n  # Exit 1 = findings at or above failOn; exit 2 = setup/scan error. Either fails this step and the job.\n  - script: npx --no-install a11ygate scan \"${{ parameters.url }}\" --crawl ${{ parameters.crawl }} --fail-on ${{ parameters.failOn }} --format junit,sarif --out-dir ${{ parameters.outDir }}\n    name: a11ygateScan\n    displayName: 'A11yGate: scan (fail-on ${{ parameters.failOn }})'\n\n  - script: npx --no-install a11ygate evidence pack --from ${{ parameters.outDir }} --out ${{ parameters.outDir }}/a11ygate-evidence.zip --commit $(Build.SourceVersion)\n    name: a11ygateEvidence\n    displayName: 'A11yGate: evidence pack'\n    condition: succeededOrFailed()\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-test-results-v2\n  - task: PublishTestResults@2\n    displayName: 'A11yGate: publish JUnit results'\n    condition: succeededOrFailed()\n    inputs:\n      testResultsFormat: JUnit\n      testResultsFiles: '${{ parameters.outDir }}/a11ygate-scan.junit.xml'\n      searchFolder: '$(System.DefaultWorkingDirectory)'\n      testRunTitle: A11yGate\n      failTaskOnFailedTests: false\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-build-artifacts-v1\n  # HTML/Markdown/JSON reports, engine evidence, SARIF and the evidence pack zip.\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish reports and evidence pack'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}'\n      ArtifactName: '${{ parameters.artifactName }}'\n      publishLocation: Container\n\n  # The SARIF SAST Scans Tab extension (sariftools.scans) reads *.sarif from an artifact named CodeAnalysisLogs.\n  # https://marketplace.visualstudio.com/items?itemName=sariftools.scans\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish SARIF (CodeAnalysisLogs)'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}/a11ygate-scan.sarif'\n      ArtifactName: CodeAnalysisLogs\n      publishLocation: Container\n";
+var a11ygate_default = "# A11yGate step template for Azure Pipelines.\n# Automated testing only. Not a WCAG audit, certification or legal advice.\n#\n# Reference a reviewed copy from a repository you own (see docs/integrations/azure-devops.md):\n#   steps:\n#     - template: integrations/azure-devops/a11ygate.yml@a11ygate\n#       parameters:\n#         url: 'http://127.0.0.1:3000'\n#\n# Scan only a local or explicitly authorized application. Start it in an earlier step.\n# Steps use `script:`, which runs bash on Linux/macOS and cmd.exe on Windows; every\n# command below is written to behave the same in both shells.\nparameters:\n  - name: url\n    type: string\n    default: 'http://127.0.0.1:3000'\n  - name: failOn\n    type: string\n    default: serious\n    values: [minor, moderate, serious, critical, none]\n  - name: crawl\n    type: number\n    default: 1\n  - name: outDir\n    type: string\n    default: a11y\n  - name: nodeVersion\n    type: string\n    default: '22.x'\n  - name: installCommand\n    type: string\n    default: 'npm ci'\n  - name: installBrowsers\n    type: boolean\n    default: true\n  - name: artifactName\n    type: string\n    default: a11ygate\n\nsteps:\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-node-v1\n  # The version is always passed explicitly; the task's own default (10.x) is never used.\n  - task: UseNode@1\n    displayName: 'A11yGate: use Node.js'\n    inputs:\n      versionSource: spec\n      version: '${{ parameters.nodeVersion }}'\n      checkLatest: false\n\n  - script: ${{ parameters.installCommand }}\n    displayName: 'A11yGate: install dependencies'\n\n  - ${{ if eq(parameters.installBrowsers, true) }}:\n      - script: npx --no-install playwright install --with-deps chromium\n        displayName: 'A11yGate: install Chromium'\n\n  # Exit 1 = findings at or above failOn; exit 2 = setup/scan error. Either fails this step and the job.\n  - script: npx --no-install a11ygate scan \"${{ parameters.url }}\" --crawl ${{ parameters.crawl }} --fail-on ${{ parameters.failOn }} --format junit,sarif --out-dir ${{ parameters.outDir }}\n    name: a11ygateScan\n    displayName: 'A11yGate: scan (fail-on ${{ parameters.failOn }})'\n\n  - script: npx --no-install a11ygate evidence pack --from ${{ parameters.outDir }} --out ${{ parameters.outDir }}/a11ygate-evidence.zip --commit $(Build.SourceVersion) --if-licensed\n    name: a11ygateEvidence\n    displayName: 'A11yGate: evidence pack'\n    condition: succeededOrFailed()\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-test-results-v2\n  - task: PublishTestResults@2\n    displayName: 'A11yGate: publish JUnit results'\n    condition: succeededOrFailed()\n    inputs:\n      testResultsFormat: JUnit\n      testResultsFiles: '${{ parameters.outDir }}/a11ygate-scan.junit.xml'\n      searchFolder: '$(System.DefaultWorkingDirectory)'\n      testRunTitle: A11yGate\n      failTaskOnFailedTests: false\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-build-artifacts-v1\n  # HTML/Markdown/JSON reports, engine evidence, SARIF and the evidence pack zip.\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish reports and evidence pack'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}'\n      ArtifactName: '${{ parameters.artifactName }}'\n      publishLocation: Container\n\n  # The SARIF SAST Scans Tab extension (sariftools.scans) reads *.sarif from an artifact named CodeAnalysisLogs.\n  # https://marketplace.visualstudio.com/items?itemName=sariftools.scans\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish SARIF (CodeAnalysisLogs)'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}/a11ygate-scan.sarif'\n      ArtifactName: CodeAnalysisLogs\n      publishLocation: Container\n";
 
 // integrations/gitlab/a11ygate.gitlab-ci.yml
 var a11ygate_gitlab_ci_default = `# Include this file from a reviewed copy in your own repository.
@@ -12085,7 +12091,7 @@ ${debugDetail(error)}`);
 
 // packages/cli/src/license.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { chmod, mkdir as mkdir11, readFile as readFile11, unlink as unlink3 } from "node:fs/promises";
+import { chmod, mkdir as mkdir11, readFile as readFile11, rename as fsRename2, unlink as unlink3 } from "node:fs/promises";
 import os2 from "node:os";
 import path23 from "node:path";
 
@@ -12177,13 +12183,35 @@ async function readLicenseCacheRaw(deps) {
 async function readLicenseCache(deps = {}) {
   return (await readLicenseCacheRaw(deps)).cache;
 }
-async function writeLicenseCache(cache, deps = {}) {
+var LicenseCacheChanged = class extends Error {
+};
+async function readRawOrUndefined(file) {
+  try {
+    return await readFile11(file, "utf8");
+  } catch {
+    return void 0;
+  }
+}
+async function writeLicenseCacheIfUnchanged(cache, expectedRaw, deps = {}, stillCurrent) {
   const file = licenseCacheFile(deps);
   await mkdir11(path23.dirname(file), { recursive: true, mode: 448 });
-  await writeFileAtomic(file, `${JSON.stringify(cache, null, 2)}
-`, { mode: 384 });
+  try {
+    await writeFileAtomic(file, `${JSON.stringify(cache, null, 2)}
+`, {
+      mode: 384,
+      rename: async (from, to) => {
+        await deps.beforeCacheRename?.();
+        if (await readRawOrUndefined(to) !== expectedRaw || stillCurrent && !await stillCurrent()) throw new LicenseCacheChanged();
+        await fsRename2(from, to);
+      }
+    });
+  } catch (error) {
+    if (error instanceof LicenseCacheChanged) return false;
+    throw error;
+  }
   await chmod(file, 384).catch(() => {
   });
+  return true;
 }
 function licenseDeactivationMarkerFile(deps = {}) {
   return path23.join(path23.dirname(licenseCacheFile(deps)), "license.deactivated");
@@ -12309,12 +12337,8 @@ async function resolveLicense(deps = {}) {
   const judge = (record, offline) => judgeFor(key, source, record, offline);
   const staleReason = (reason) => `${reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days`;
   const writeIfUnchanged = async (record) => {
+    if (await writeLicenseCacheIfUnchanged(record, startRaw, deps).catch(() => true)) return void 0;
     const current = await readLicenseCacheRaw(deps);
-    if (current.raw === startRaw) {
-      await writeLicenseCache(record, deps).catch(() => {
-      });
-      return void 0;
-    }
     const onDisk = current.cache;
     if (!onDisk || envKey && onDisk.key !== envKey) {
       return envKey ? "gone" : { kind: "none" };
@@ -12343,25 +12367,20 @@ async function resolveLicense(deps = {}) {
     return judge(record);
   }
   if (result.kind === "invalid") {
-    if (cache) {
+    const notEntitled = { kind: "not-entitled", key, source, reason: result.reason };
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       const current = await readLicenseCacheRaw(deps);
       const onDisk = current.cache;
-      if (current.raw === startRaw) {
-        await writeLicenseCache(invalidatedCache(cache, result.reason, now), deps).catch(() => {
-        });
-        return { kind: "not-entitled", key, source, reason: result.reason };
-      }
-      if (!onDisk) return envKey ? { kind: "not-entitled", key, source, reason: result.reason } : { kind: "none" };
+      if (!onDisk) return envKey || current.raw === startRaw ? notEntitled : { kind: "none" };
       if (onDisk.key !== key) {
-        const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
-        if (changed && changed !== "gone") return changed;
-        return { kind: "not-entitled", key, source, reason: result.reason };
+        if (envKey) return notEntitled;
+        const changed = await writeIfUnchanged(invalidatedCache(onDisk, result.reason, now));
+        return changed && changed !== "gone" ? changed : notEntitled;
       }
-      if (!onDisk.valid) return judge(onDisk);
-      await writeLicenseCache(invalidatedCache(onDisk, result.reason, now), deps).catch(() => {
-      });
+      if (!onDisk.valid && current.raw !== startRaw) return judge(onDisk);
+      if (await writeLicenseCacheIfUnchanged(invalidatedCache(onDisk, result.reason, now), current.raw, deps).catch(() => true)) return notEntitled;
     }
-    return { kind: "not-entitled", key, source, reason: result.reason };
+    return notEntitled;
   }
   if (cache) {
     const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
@@ -12425,11 +12444,10 @@ async function runLicense(argv2, io = {}) {
     const LICENSE_FILE_CHANGED = "The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n";
     if (result.kind === "ok") {
       const record = cacheFromVerify(key, result, now);
-      if (await changedDuringActivation()) {
+      if (await changedDuringActivation() || !await writeLicenseCacheIfUnchanged(record, startRaw, io, async () => await readDeactivationMarker(io) === startMarker)) {
         stderr(LICENSE_FILE_CHANGED);
         return end(stderr, 2);
       }
-      await writeLicenseCache(record, io);
       const active = effectiveTier(record, now);
       stdout(`Activated ${tierName(result.tier, config2)} license ${maskKey(key)}.
 `);
@@ -12439,8 +12457,12 @@ async function runLicense(argv2, io = {}) {
       return end(stdout, 0);
     }
     if (result.kind === "invalid") {
-      const stored = await readLicenseCache(io);
-      if (stored && stored.key === key && stored.valid) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const current = await readLicenseCacheRaw(io);
+        const stored = current.cache;
+        if (!stored || stored.key !== key || !stored.valid) break;
+        if (await writeLicenseCacheIfUnchanged(invalidatedCache(stored, result.reason, now), current.raw, io)) break;
+      }
     }
     stderr(result.kind === "invalid" ? `License ${maskKey(key)} was not activated: ${result.reason}.
 ` : `License ${maskKey(key)} was not activated: ${result.reason}. Try again later.
@@ -12506,6 +12528,12 @@ async function checkEntitlement(argv2, deps = {}) {
   const license = await resolveLicense(deps);
   if (license.kind === "entitled" && satisfies(license.tier, gated.tier)) return { allowed: true };
   const tier = tierById(gated.tier, config2);
+  if (argv2[0] === "evidence" && argv2.includes("--if-licensed")) {
+    const note = `Skipped ${gated.feature} (--if-licensed): it needs the ${tier.name} tier (${formatTierPrice(tier)}). Buy: ${tier.checkoutUrl} then run: a11ygate license activate <key>  (or set A11YGATE_LICENSE_KEY in CI)`;
+    return { allowed: false, skip: true, message: `${note}
+${AUTOMATED_TESTING_DISCLAIMER}
+` };
+  }
   const why = license.kind === "none" ? "No license is active on this machine." : license.kind === "not-entitled" ? `The license could not be used: ${license.reason}.` : `The active license is ${tierById(license.tier, config2).name}.`;
   const message = [
     `${gated.feature} needs the ${tier.name} tier (${formatTierPrice(tier)}${gated.tier === "report" ? "; Pro also includes it" : ""}).`,
@@ -12626,7 +12654,7 @@ async function run(argv2, io = {}) {
   const entitlement = await checkEntitlement(argv2, { ...io.license, env: io.env, now: io.now });
   if (!entitlement.allowed) {
     stderr(entitlement.message);
-    return 2;
+    return entitlement.skip ? 0 : 2;
   }
   if (argv2[0] === "init") return runInit(argv2.slice(1), io);
   if (argv2[0] === "doctor") return runDoctor(argv2.slice(1), io);

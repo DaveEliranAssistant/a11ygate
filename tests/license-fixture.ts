@@ -38,3 +38,35 @@ export function seedProLicense(dir: string, verifiedAt: Date = new Date()): { XD
   const nodeOptions = [process.env.NODE_OPTIONS, `--import=${NO_EXTERNAL_NETWORK_PRELOAD}`].filter(Boolean).join(' ');
   return { XDG_CONFIG_HOME: configHome, NODE_OPTIONS: nodeOptions, A11YGATE_LICENSE_KEY: '' };
 }
+
+/** Enforcement ON with test product ids (never the shipped ones), for in-process "what if enforcement were on" checks. */
+export const ENFORCEMENT_ON_TEST_CONFIG: TiersConfig = {
+  ...TIERS_CONFIG,
+  enforcementEnabled: true,
+  tiers: TIERS_CONFIG.tiers.map(t => ({ ...t, gumroadProductId: `test-product-${t.id}`, checkoutUrl: `https://seller.example/l/${t.id}` })),
+};
+
+/**
+ * Runs a CI template's CLI argv in-process through `run()` with enforcement ON (test config), either with no
+ * license at all (`licensed: false`) or with a fresh Pro record (`licensed: true`). A fetch is never allowed.
+ */
+export async function runWithEnforcementOn(argv: readonly string[], cwd: string, configHome: string, licensed: boolean): Promise<{ code: number; stdout: string; stderr: string }> {
+  const { run } = await import('@/packages/cli/src/run');
+  if (licensed) {
+    const pro = ENFORCEMENT_ON_TEST_CONFIG.tiers.find(t => t.id === 'pro')!;
+    const record: LicenseCache = {
+      schemaVersion: 1, key: 'TEST0000-TEST0000-TEST0000-PRO0', productId: pro.gumroadProductId, tier: 'pro',
+      verifiedAt: new Date().toISOString(), valid: true, subscription: { cancelledAt: null, failedAt: null, endedAt: null },
+    };
+    mkdirSync(path.join(configHome, 'a11ygate'), { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(configHome, 'a11ygate', 'license.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  }
+  let stdout = '';
+  let stderr = '';
+  const code = await run(argv, {
+    cwd, env: { XDG_CONFIG_HOME: configHome, NODE_ENV: 'test' } as NodeJS.ProcessEnv,
+    stdout: c => { stdout += c; }, stderr: c => { stderr += c; },
+    license: { config: ENFORCEMENT_ON_TEST_CONFIG, fetch: (async () => { throw new Error('no license verify expected'); }) as typeof fetch },
+  });
+  return { code, stdout, stderr };
+}
