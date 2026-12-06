@@ -6,7 +6,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
-  LICENSE_LOCK_STALE_MS, licenseCacheFile, licenseLockFile, readLicenseCache, removeLicenseCache, runLicense,
+  LICENSE_LOCK_STALE_MS, licenseCacheFile, licenseLockFile, readLicenseCache, removeLicenseCache, resolveLicense, runLicense,
   writeLicenseCache, writeLicenseCacheIfUnchanged, type LicenseCache,
 } from '@/packages/cli/src/license';
 import { blockNetwork } from './network-guard';
@@ -106,6 +106,68 @@ describe('license lock (single process)', () => {
     expect((await readdir(path.dirname(licenseLockFile({ env })))).filter(name => name.includes('.stale.'))).toEqual([]);
   });
 
+  async function deadPid(): Promise<number> {
+    const proc = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+    const pid = proc.pid as number;
+    await new Promise(resolve => proc.on('close', resolve));
+    return pid;
+  }
+
+  async function plantLock(content: string, ageMs = 60 * 60 * 1000) {
+    await mkdir(path.dirname(licenseLockFile({ env })), { recursive: true });
+    await writeFile(licenseLockFile({ env }), content, { mode: 0o600 });
+    const old = new Date(Date.now() - ageMs);
+    await utimes(licenseLockFile({ env }), old, old);
+  }
+
+  it('a lock left by a dead pid on this host is taken over (however young)', async () => {
+    await plantLock(`${await deadPid()} ${new Date().toISOString()} nonce ${os.hostname()}\n`, 0);
+    const ok = await writeLicenseCacheIfUnchanged(record(), undefined, { env, lockWaitMs: 200 });
+    expect(ok).toBe(true);
+    expect(existsSync(licenseLockFile({ env }))).toBe(false);
+    expect(await readLicenseCache({ env })).toMatchObject({ key: KEY });
+  });
+
+  it('a lock held by a live pid is never taken over, however old', async () => {
+    const revoked = record({ valid: false, invalidReason: 'this purchase was refunded' });
+    await writeLicenseCache(revoked, { env });
+    const raw = await readFile(licenseCacheFile({ env }), 'utf8');
+    const content = `${process.pid} ${new Date().toISOString()} nonce ${os.hostname()}\n`;
+    await plantLock(content);
+    expect(await writeLicenseCacheIfUnchanged(record({ lastAttemptAt: new Date().toISOString() }), raw, { env, lockWaitMs: 200 })).toBe(false);
+    expect(await readFile(licenseCacheFile({ env }), 'utf8')).toBe(raw);
+    expect(await readFile(licenseLockFile({ env }), 'utf8')).toBe(content);
+  });
+
+  it('a lock from another hostname is never taken over (even with a dead pid); deactivate names the lock file', async () => {
+    await writeLicenseCache(record(), { env });
+    const raw = await readFile(licenseCacheFile({ env }), 'utf8');
+    const content = `${await deadPid()} ${new Date().toISOString()} nonce other-host-${os.hostname()}\n`;
+    await plantLock(content);
+    expect(await writeLicenseCacheIfUnchanged(record({ valid: false, invalidReason: 'x' }), raw, { env, lockWaitMs: 200 })).toBe(false);
+    let err = '';
+    const code = await runLicense(['deactivate'], { env, lockWaitMs: 100, stdout: () => {}, stderr: c => { err += c; } });
+    expect(code).toBe(2);
+    expect(err).toContain(licenseLockFile({ env }));
+    expect(err).toContain('If no other a11ygate process is running');
+    expect(await readFile(licenseCacheFile({ env }), 'utf8')).toBe(raw);
+    expect(await readFile(licenseLockFile({ env }), 'utf8')).toBe(content);
+  });
+
+  it('a holder whose lock token was replaced does not rename', async () => {
+    const revoked = record({ valid: false, invalidReason: 'this purchase was refunded' });
+    await writeLicenseCache(revoked, { env });
+    const raw = await readFile(licenseCacheFile({ env }), 'utf8');
+    const ok = await writeLicenseCacheIfUnchanged(record({ lastAttemptAt: new Date().toISOString() }), raw, {
+      env, afterCacheCompare: async () => { await writeFile(licenseLockFile({ env }), 'someone-else\n'); },
+    });
+    expect(ok).toBe(false);
+    expect(await readFile(licenseCacheFile({ env }), 'utf8')).toBe(raw);
+    // The other holder's lock is left alone, and no temp file is left behind.
+    expect(await readFile(licenseLockFile({ env }), 'utf8')).toBe('someone-else\n');
+    expect((await readdir(path.dirname(licenseCacheFile({ env })))).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('deactivate takes and releases the lock', async () => {
     await writeLicenseCache(record(), { env });
     expect(await removeLicenseCache({ env })).toBe(true);
@@ -138,7 +200,7 @@ describe('license lock across processes', () => {
     await rm(bundleDir, { recursive: true, force: true });
   });
 
-  function child(mode: 'refund' | '503', barrier: string) {
+  function child(mode: 'refund' | '503' | '503-paused', barrier: string) {
     const proc: ChildProcess = spawn(process.execPath, [
       '--import', NO_EXTERNAL_NETWORK_PRELOAD, path.join(repoRoot, 'tests/fixtures/license/cache-writer-child.mjs'), bundle, mode, dir, barrier,
     ], { env: { PATH: process.env.PATH ?? '' } as unknown as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -178,5 +240,53 @@ describe('license lock across processes', () => {
       expect(existsSync(licenseLockFile({ env }))).toBe(false);
     }
     expect(overwritten).toBe(0);
+  }, 30_000);
+
+  it('judge repro: a 503 refresh paused inside the lock with an aged lock file is never taken over by a refund', async () => {
+    await writeLicenseCache(record(), { env });
+    const barrier = path.join(dir, 'barrier-paused');
+    await mkdir(barrier);
+    const outage = child('503-paused', barrier);
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(path.join(barrier, 'ready-503-paused'))) {
+      if (Date.now() > deadline) throw new Error('503 child never reached the locked section');
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    // A holds the lock, passed its compare and has not renamed yet. Age its lock far past any threshold.
+    const heldLock = await readFile(licenseLockFile({ env }), 'utf8');
+    const old = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    await utimes(licenseLockFile({ env }), old, old);
+    const before = await readFile(licenseCacheFile({ env }), 'utf8');
+    const config = {
+      currency: 'USD' as const, enforcementEnabled: true,
+      tiers: [
+        { id: 'report' as const, name: 'Full report', priceUsd: 19, billing: 'one-time' as const, gumroadProductId: 'prod-report', checkoutUrl: 'https://seller.example/l/report', unlocks: [] },
+        { id: 'pro' as const, name: 'Pro', priceUsd: 9, billing: 'monthly' as const, gumroadProductId: 'prod-pro', checkoutUrl: 'https://seller.example/l/pro', unlocks: [] },
+      ],
+    };
+    const refundFetch = (async (_url: unknown, init?: RequestInit) => (new URLSearchParams(String(init?.body)).get('product_id') === 'prod-report'
+      ? Response.json({ success: true, purchase: { refunded: true, chargebacked: false } })
+      : Response.json({ success: false }, { status: 404 }))) as typeof fetch;
+    try {
+      // B (refund) while A is paused: B never takes over A's live lock and never reports a persisted write.
+      const revoked = { ...record(), valid: false, invalidReason: 'this purchase was refunded' } as LicenseCache;
+      expect(await writeLicenseCacheIfUnchanged(revoked, before, { env, lockWaitMs: 150 })).toBe(false);
+      const b = await resolveLicense({ env, config: config as never, fetch: refundFetch, lockWaitMs: 50 });
+      expect(b).toMatchObject({ kind: 'not-entitled', reason: 'this purchase was refunded' });
+      expect(await readFile(licenseLockFile({ env }), 'utf8')).toBe(heldLock);
+      expect(await readFile(licenseCacheFile({ env }), 'utf8')).toBe(before);
+    } finally {
+      await writeFile(path.join(barrier, 'go'), '');
+    }
+    const a = await outage;
+    expect(a.code, a.stderr).toBe(0);
+    expect(existsSync(licenseLockFile({ env }))).toBe(false);
+    // A finished its refresh (lastAttemptAt only). The refund writer retries its compare-and-swap against the
+    // bytes now on disk and persists the revocation; nothing can restore valid:true after that.
+    expect(await readLicenseCache({ env })).toMatchObject({ valid: true });
+    const current = await readFile(licenseCacheFile({ env }), 'utf8');
+    const revokedNow = { ...JSON.parse(current), valid: false, invalidReason: 'this purchase was refunded' } as LicenseCache;
+    expect(await writeLicenseCacheIfUnchanged(revokedNow, current, { env })).toBe(true);
+    expect(await readLicenseCache({ env })).toMatchObject({ valid: false, invalidReason: 'this purchase was refunded' });
   }, 30_000);
 });

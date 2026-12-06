@@ -12220,13 +12220,40 @@ async function readLicenseCache(deps = {}) {
 var LicenseCacheChanged = class extends Error {
 };
 var LICENSE_LOCK_WAIT_MS = 5e3;
-var LICENSE_LOCK_STALE_MS = 15e3;
+var LICENSE_LOCK_STALE_MS = 6e4;
 function licenseLockFile(deps = {}) {
   return `${licenseCacheFile(deps)}.lock`;
 }
 var sleep = (ms) => new Promise((resolve) => {
   setTimeout(resolve, ms);
 });
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== "ESRCH";
+  }
+}
+async function staleLockIno(lock) {
+  let handle;
+  try {
+    handle = await open(lock, "r");
+  } catch {
+    return void 0;
+  }
+  try {
+    const [held, content] = await Promise.all([handle.stat(), handle.readFile("utf8")]);
+    const parts = content.trim().split(" ");
+    const pid = Number(parts[0]);
+    if (parts.length === 4 && Number.isInteger(pid) && pid > 0 && parts[3]) {
+      return parts[3] === os2.hostname() && !pidAlive(pid) ? held.ino : void 0;
+    }
+    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? held.ino : void 0;
+  } finally {
+    await handle.close();
+  }
+}
 async function takeOverStaleLock(lock, staleIno) {
   const aside = `${lock}.stale.${process.pid}.${randomUUID2()}`;
   try {
@@ -12243,7 +12270,7 @@ async function takeOverStaleLock(lock, staleIno) {
 async function withLicenseLock(deps, fn) {
   const lock = licenseLockFile(deps);
   await mkdir11(path23.dirname(lock), { recursive: true, mode: 448 });
-  const token = `${process.pid} ${(/* @__PURE__ */ new Date()).toISOString()} ${randomUUID2()}
+  const token = `${process.pid} ${(/* @__PURE__ */ new Date()).toISOString()} ${randomUUID2()} ${os2.hostname()}
 `;
   const deadline = Date.now() + (deps.lockWaitMs ?? LICENSE_LOCK_WAIT_MS);
   for (; ; ) {
@@ -12258,18 +12285,19 @@ async function withLicenseLock(deps, fn) {
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
     }
-    const held = await stat7(lock).catch(() => void 0);
-    if (held && Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS) {
-      await takeOverStaleLock(lock, held.ino);
+    const staleIno = await staleLockIno(lock);
+    if (staleIno !== void 0) {
+      await takeOverStaleLock(lock, staleIno);
       continue;
     }
     if (Date.now() >= deadline) return { locked: false };
     await sleep(5 + Math.floor(Math.random() * 20));
   }
+  const stillHeld = async () => await readRawOrUndefined(lock) === token;
   try {
-    return { locked: true, value: await fn() };
+    return { locked: true, value: await fn(stillHeld) };
   } finally {
-    if (await readRawOrUndefined(lock) === token) await unlink3(lock).catch(() => {
+    if (await stillHeld()) await unlink3(lock).catch(() => {
     });
   }
 }
@@ -12289,8 +12317,10 @@ async function writeLicenseCacheIfUnchanged(cache, expectedRaw, deps = {}, still
       mode: 384,
       rename: async (from, to) => {
         await deps.beforeCacheRename?.();
-        const swapped = await withLicenseLock(deps, async () => {
+        const swapped = await withLicenseLock(deps, async (stillHeld) => {
           if (await readRawOrUndefined(to) !== expectedRaw || stillCurrent && !await stillCurrent()) return false;
+          await deps.afterCacheCompare?.();
+          if (!await stillHeld()) return false;
           await fsRename2(from, to);
           return true;
         });
@@ -12319,9 +12349,11 @@ async function removeLicenseCache(deps = {}) {
   const file = licenseCacheFile(deps);
   await mkdir11(path23.dirname(file), { recursive: true, mode: 448 });
   const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
-  const result = await withLicenseLock(deps, async () => {
+  const result = await withLicenseLock(deps, async (stillHeld) => {
+    if (!await stillHeld()) return "locked";
     await writeFileAtomic(licenseDeactivationMarkerFile(deps), `${JSON.stringify({ deactivatedAt: now.toISOString(), nonce: randomUUID2() })}
 `, { mode: 384 });
+    if (!await stillHeld()) return "locked";
     try {
       await unlink3(file);
       return true;
@@ -12597,7 +12629,8 @@ async function runLicense(argv2, io = {}) {
   if (command === "deactivate") {
     const removed = await removeLicenseCache(io);
     if (removed === "locked") {
-      stderr("The license file is locked by another a11ygate process. Nothing was removed. Try again in a few seconds.\n");
+      stderr(`The license file is locked by another a11ygate process. Nothing was removed. Try again in a few seconds. If no other a11ygate process is running (on this machine or any machine sharing this config dir), you can delete the lock file manually: ${licenseLockFile(io)}
+`);
       return end(stderr, 2);
     }
     stdout(removed ? "Removed the stored license from this machine.\n" : "No stored license on this machine.\n");

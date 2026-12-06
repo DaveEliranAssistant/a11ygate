@@ -88,13 +88,21 @@ is answering is detected even when there was no `license.json` at the start; it 
 Cross-process lock. Every write of `license.json` (the compare-and-swap in `resolveLicense` and
 `license activate`, including revocations, and `license deactivate`'s marker write + removal) holds
 `<config dir>/a11ygate/license.json.lock` for the re-read + compare + rename only. The lock file is created
-with `O_EXCL` (mode 0600) and contains the process id, a timestamp and a random nonce, never the key; it is
-removed afterwards, also after an error. A writer retries for up to 5 seconds (`LICENSE_LOCK_WAIT_MS`); a lock
-older than 15 seconds (`LICENSE_LOCK_STALE_MS`, a crashed process) is moved aside and removed only if it is
-still that same stale file. If the lock cannot be acquired in time the writer does not write (a refresh is
-judged from the file as it is; `deactivate` exits 2 and changes nothing). Invariant: a revoked
+with `O_EXCL` (mode 0600) and contains the process id, a timestamp, a random nonce and the hostname, never the
+key; it is removed afterwards, also after an error. A writer retries for up to 5 seconds (`LICENSE_LOCK_WAIT_MS`).
+A held lock is never taken over by age: it is taken over only when it was written on this host and its process
+id is no longer running (a crashed process). A lock from another host (a config dir shared over the network) or
+from a live process is never taken over, however old. Only a lock whose content cannot be read as
+`pid time nonce hostname` (a crash between the create and the write) is taken over once it is older than
+60 seconds (`LICENSE_LOCK_STALE_MS`). A taken-over lock is moved aside and removed only if it is still that same
+file. Right before its rename (or removal) the holder re-reads the lock file and does not write unless it still
+holds its own token. If the lock cannot be acquired in time the writer does not write (a refresh is
+judged from the file as it is; `deactivate` exits 2, changes nothing and prints the lock file path, which may
+be deleted by hand only if no other a11ygate process is running). Invariant: a revoked
 (`valid:false`) or deactivated (removed) record can never be overwritten by a stale refresh or activation
-from another process.
+from another process. Remaining limits: after a crash, if the OS reuses the dead process id for a live
+process before the next write, the lock waits (no write) until that process exits or the lock file is deleted
+by hand; a lock left by a crashed process on another host sharing the config dir is never cleared automatically.
 
 A definitive negative always wins (refund, chargeback, unknown key / hard 4xx). When `resolveLicense` or
 `license activate` gets one, it re-reads the file and overwrites it as invalid (compare-and-swap against the bytes
