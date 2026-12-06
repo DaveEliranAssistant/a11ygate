@@ -2,7 +2,7 @@ import { AuthRedactor } from '@/lib/scan/redact';
 import { execFile } from 'node:child_process';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { buildEvidencePack, COMMIT_UNAVAILABLE_NOTE, PILOT_EVIDENCE_FILE, secretEnvValues, type CommitInfo, type EnvLike, type PackInputFile } from '@/lib/evidence/pack';
+import { buildEvidencePack, COMMIT_UNAVAILABLE_NOTE, PILOT_EVIDENCE_FILE, secretEnvValues, valueLooksSecret, type CommitInfo, type EnvLike, type PackInputFile } from '@/lib/evidence/pack';
 
 export type EvidenceIo = {
   cwd?: string;
@@ -36,7 +36,11 @@ Options:
   --commit <sha>   Commit SHA to record. Default: git HEAD of the current directory;
                    if neither is available the manifest records it as unavailable.
                    Inside a git work tree the commit time (git log -1 --format=%cI) and,
-                   for the checked-out HEAD, the branch are recorded too.
+                   for the checked-out HEAD, the branch are recorded too. On a detached CI
+                   checkout the branch falls back to the CI environment (GITHUB_HEAD_REF,
+                   GITHUB_REF_NAME, CI_COMMIT_REF_NAME, CI_COMMIT_BRANCH,
+                   BUILD_SOURCEBRANCHNAME, BRANCH_NAME, GIT_BRANCH), only when the recorded
+                   commit is the checked-out HEAD; the SHA never does.
   --if-licensed    For CI templates: when paid-tier enforcement is on and this machine has no
                    license for the evidence pack, print a short note and exit 0 instead of 2.
 
@@ -75,7 +79,11 @@ export function parseEvidenceArgs(argv: readonly string[]): { ok: true; options:
   return { ok: true, options };
 }
 
-export type GitCommitMeta = { committedAt?: string; branch?: string };
+/**
+ * `isHead`: true when the recorded commit is the checked-out HEAD, false when git shows HEAD is a
+ * different commit (or the SHA does not resolve in this repo), absent when git cannot answer.
+ */
+export type GitCommitMeta = { committedAt?: string; branch?: string; isHead?: boolean };
 
 function git(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
@@ -90,18 +98,75 @@ export const COMMITTED_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d
 
 /**
  * Commit time from `git log -1 --format=%cI <sha>` and, when <sha> is the checked-out
- * HEAD on a branch, the branch name. Anything git cannot answer is left out; nothing is invented.
+ * HEAD on a branch, the branch name, plus whether <sha> is the checked-out HEAD (`isHead`).
+ * Anything git cannot answer is left out; nothing is invented.
  */
 export async function defaultGitCommitMeta(cwd: string, sha: string): Promise<GitCommitMeta> {
   const meta: GitCommitMeta = {};
   const committedAt = await git(cwd, ['log', '-1', '--format=%cI', sha, '--']);
   if (committedAt && COMMITTED_AT_PATTERN.test(committedAt) && !Number.isNaN(Date.parse(committedAt))) meta.committedAt = committedAt;
   const [head, resolved] = await Promise.all([git(cwd, ['rev-parse', '--verify', 'HEAD']), git(cwd, ['rev-parse', '--verify', `${sha}^{commit}`])]);
+  if (head) meta.isHead = resolved === head;
   if (head && resolved && head === resolved) {
     const branch = await git(cwd, ['symbolic-ref', '--short', '-q', 'HEAD']);
-    if (branch && branch.length <= 255 && !/[\s\0]/.test(branch)) meta.branch = branch;
+    if (branch && isRecordableGitBranch(branch)) meta.branch = branch;
   }
   return meta;
+}
+
+/**
+ * The check for a branch name git itself reports for the recorded HEAD: 1–255 chars, no
+ * whitespace or NUL. Git already validated the ref, so valid names such as `feat./x` or a bare
+ * `@` are kept. The stricter {@link isSafeBranchName} applies only to CI env values.
+ */
+export function isRecordableGitBranch(name: string): boolean {
+  return name.length > 0 && name.length <= 255 && !/[\s\0]/.test(name);
+}
+
+/**
+ * A CI env branch name safe to record (used by {@link ciBranchFromEnv} only): 1–255 chars, no whitespace, NUL or control characters, no `..`,
+ * no backslash, no leading, trailing or doubled `/`, no path segment that is `.`, starts with
+ * `.`, ends with `.` (`release.`, `feat./x`) or ends in `.lock` (so it cannot read as a path),
+ * none of `:` (so a drive-qualified path like `C:/release` is rejected), `~`, `^`, `?`, `*` or `[`, no `@{`, and not a bare `@`.
+ * git check-ref-format rejects all of these too; a lone `@` inside a name (`user@host-fix`) is fine.
+ */
+export function isSafeBranchName(name: string): boolean {
+  return name.length > 0 && name.length <= 255
+    && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name)
+    && !name.includes('@{') && name !== '@'
+    && !name.includes('..') && !name.includes('//')
+    && !name.startsWith('/') && !name.endsWith('/') && !name.startsWith('-')
+    && name.split('/').every((segment) => segment !== '.' && !segment.startsWith('.') && !segment.endsWith('.') && !segment.endsWith('.lock'));
+}
+
+/**
+ * Branch from the CI job environment, for detached checkouts where git has no branch.
+ * Order: GitHub (GITHUB_HEAD_REF on pull_request, then GITHUB_REF_NAME unless the ref is a tag),
+ * GitLab (CI_COMMIT_REF_NAME unless a tag pipeline, then CI_COMMIT_BRANCH), Azure
+ * (BUILD_SOURCEBRANCHNAME), Jenkins (BRANCH_NAME verbatim, then GIT_BRANCH with a leading
+ * `origin/` stripped, since Jenkins prefixes the remote only there; a real branch named
+ * `origin/release` in BRANCH_NAME stays `origin/release`). Empty, unsafe or secret-looking
+ * values are skipped; for GIT_BRANCH both the raw and the stripped value must pass the secret check. Returns undefined when none applies.
+ */
+export function ciBranchFromEnv(env: EnvLike): string | undefined {
+  const value = (key: string) => env[key] ?? '';
+  // Each candidate is [branch to record, raw env value]. They differ only for GIT_BRANCH, whose
+  // leading `origin/` is stripped; the secret check covers both so stripping cannot hide a secret.
+  const gitBranch = value('GIT_BRANCH');
+  const candidates: Array<[string, string]> = [
+    value('GITHUB_HEAD_REF'),
+    value('GITHUB_REF_TYPE') === 'tag' ? '' : value('GITHUB_REF_NAME'),
+    value('CI_COMMIT_TAG') ? '' : value('CI_COMMIT_REF_NAME'),
+    value('CI_COMMIT_BRANCH'),
+    value('BUILD_SOURCEBRANCHNAME'),
+    value('BRANCH_NAME'),
+  ].map((raw): [string, string] => [raw, raw]);
+  candidates.push([gitBranch.replace(/^origin\//, ''), gitBranch]);
+  // The manifest is written after the pack's credential scan, so never record a value that looks
+  // like a credential or holds a secret environment value (checked on the raw and recorded value).
+  const secrets = secretEnvValues(env, 1);
+  return candidates.find(([candidate, raw]) => candidate && isSafeBranchName(candidate)
+    && !valueLooksSecret(candidate, secrets) && !valueLooksSecret(raw, secrets))?.[0];
 }
 
 export function defaultGitHead(cwd: string): Promise<string | null> {
@@ -194,7 +259,12 @@ async function runEvidenceInternal(argv: readonly string[], io: EvidenceIo): Pro
   if (commit.sha) {
     const meta = await (io.gitCommitMeta ?? defaultGitCommitMeta)(cwd, commit.sha).catch((): GitCommitMeta => ({}));
     if (meta.committedAt && COMMITTED_AT_PATTERN.test(meta.committedAt) && !Number.isNaN(Date.parse(meta.committedAt))) commit.committedAt = meta.committedAt;
-    if (meta.branch) commit.branch = meta.branch;
+    if (meta.branch && isRecordableGitBranch(meta.branch)) commit.branch = meta.branch;
+    // The CI job's branch describes the checkout, so it is never attributed to a commit git shows is not HEAD.
+    else if (meta.isHead !== false) {
+      const ciBranch = ciBranchFromEnv(io.env ?? process.env);
+      if (ciBranch) commit.branch = ciBranch;
+    }
   }
 
   const result = buildEvidencePack({
