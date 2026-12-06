@@ -373,12 +373,69 @@ describe('a11ygate evidence pack', () => {
     git('add', 'a.txt');
     git('commit', '-q', '-m', 'one');
     const head = git('rev-parse', 'HEAD');
-    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', branch: 'trend-main' });
+    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', branch: 'trend-main', isHead: true });
     git('checkout', '-q', '-b', 'feat./x');
-    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', branch: 'feat./x' });
+    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', branch: 'feat./x', isHead: true });
     git('checkout', '-q', '--detach');
-    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00' });
+    expect(await defaultGitCommitMeta(repo, head)).toEqual({ committedAt: '2026-11-10T16:08:28+02:00', isHead: true });
     expect(await defaultGitCommitMeta(path.join(dir, 'out-of-repo-missing'), head)).toEqual({});
+  });
+
+  describe('(R91) CI branch only for the checked-out HEAD (real git repos)', () => {
+    const DATE = '2026-11-10T16:08:28+02:00';
+    function repoGit(repo: string) {
+      return (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], {
+        cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: DATE, GIT_AUTHOR_DATE: DATE },
+      }).trim();
+    }
+    async function packIn(repo: string, args: string[], env: Record<string, string>) {
+      await scanFixture();
+      expect(await runEvidence(['pack', '--from', path.relative(repo, path.join(dir, 'out')), ...args], { ...quiet, cwd: repo, version: '0.1.0', env })).toBe(0);
+      return manifestOf(await entries()).commit;
+    }
+    async function makeRepo(): Promise<[string, ReturnType<typeof repoGit>]> {
+      const repo = path.join(dir, 'repo');
+      await mkdir(repo);
+      const git = repoGit(repo);
+      git('init', '-q', '-b', 'main');
+      git('commit', '-q', '--allow-empty', '-m', 'one');
+      return [repo, git];
+    }
+
+    it('records no CI branch when --commit is a commit from another history (not the checked-out HEAD)', async () => {
+      const [repo, git] = await makeRepo();
+      const old = git('rev-parse', 'HEAD');
+      git('checkout', '-q', '--orphan', 'current-job');
+      git('commit', '-q', '--allow-empty', '-m', 'new');
+      expect(git('rev-list', 'current-job').split('\n')).not.toContain(old);
+      expect(await packIn(repo, ['--commit', old], { GITHUB_HEAD_REF: 'current-job' })).toEqual({ sha: old, source: 'flag', committedAt: DATE });
+      expect(await defaultGitCommitMeta(repo, old)).toEqual({ committedAt: DATE, isHead: false });
+      expect(await defaultGitCommitMeta(repo, 'b'.repeat(40))).toEqual({ isHead: false });
+    });
+
+    it('records the CI branch for --commit <HEAD sha> (full or abbreviated) on a detached HEAD', async () => {
+      const [repo, git] = await makeRepo();
+      const head = git('rev-parse', 'HEAD');
+      git('checkout', '-q', '--detach');
+      expect(await packIn(repo, ['--commit', head], { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: head, source: 'flag', committedAt: DATE, branch: 'feat/x' });
+      expect(await packIn(repo, ['--commit', head.slice(0, 12)], { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: head.slice(0, 12), source: 'flag', committedAt: DATE, branch: 'feat/x' });
+    });
+
+    it('records the CI branch for a detached HEAD without --commit, and the git branch still wins when checked out', async () => {
+      const [repo, git] = await makeRepo();
+      const head = git('rev-parse', 'HEAD');
+      git('checkout', '-q', '--detach');
+      expect(await packIn(repo, [], { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: head, source: 'git', committedAt: DATE, branch: 'feat/x' });
+      git('checkout', '-q', 'main');
+      expect(await packIn(repo, [], { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: head, source: 'git', committedAt: DATE, branch: 'main' });
+    });
+
+    it('keeps the CI fallback outside a git repo (git cannot answer)', async () => {
+      const outside = path.join(dir, 'repo');
+      await mkdir(outside);
+      expect(await defaultGitCommitMeta(path.join(dir, 'out-of-repo-missing'), SHA)).toEqual({});
+      expect(await packIn(outside, ['--commit', SHA], { GITHUB_HEAD_REF: 'feat/x' })).toEqual({ sha: SHA, source: 'flag', branch: 'feat/x' });
+    });
   });
 
   it('validates arguments and missing scan output', async () => {

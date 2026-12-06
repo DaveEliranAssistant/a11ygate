@@ -7358,7 +7358,8 @@ Options:
                    for the checked-out HEAD, the branch are recorded too. On a detached CI
                    checkout the branch falls back to the CI environment (GITHUB_HEAD_REF,
                    GITHUB_REF_NAME, CI_COMMIT_REF_NAME, CI_COMMIT_BRANCH,
-                   BUILD_SOURCEBRANCHNAME, BRANCH_NAME, GIT_BRANCH); the SHA never does.
+                   BUILD_SOURCEBRANCHNAME, BRANCH_NAME, GIT_BRANCH), only when the recorded
+                   commit is the checked-out HEAD; the SHA never does.
 
 The pack contains report.md and report.html (scope, what automated testing cannot cover,
 disclaimer), scan/ (JSON, Markdown, HTML, SARIF, JUnit), engines/<id>.json and screenshots/
@@ -7405,6 +7406,7 @@ async function defaultGitCommitMeta(cwd, sha) {
   const committedAt = await git(cwd, ["log", "-1", "--format=%cI", sha, "--"]);
   if (committedAt && COMMITTED_AT_PATTERN.test(committedAt) && !Number.isNaN(Date.parse(committedAt))) meta.committedAt = committedAt;
   const [head, resolved] = await Promise.all([git(cwd, ["rev-parse", "--verify", "HEAD"]), git(cwd, ["rev-parse", "--verify", `${sha}^{commit}`])]);
+  if (head) meta.isHead = resolved === head;
   if (head && resolved && head === resolved) {
     const branch = await git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
     if (branch && isRecordableGitBranch(branch)) meta.branch = branch;
@@ -7529,7 +7531,7 @@ Run a11ygate evidence --help for usage.
     const meta = await (io.gitCommitMeta ?? defaultGitCommitMeta)(cwd, commit.sha).catch(() => ({}));
     if (meta.committedAt && COMMITTED_AT_PATTERN.test(meta.committedAt) && !Number.isNaN(Date.parse(meta.committedAt))) commit.committedAt = meta.committedAt;
     if (meta.branch && isRecordableGitBranch(meta.branch)) commit.branch = meta.branch;
-    else {
+    else if (meta.isHead !== false) {
       const ciBranch = ciBranchFromEnv(io.env ?? process.env);
       if (ciBranch) commit.branch = ciBranch;
     }
