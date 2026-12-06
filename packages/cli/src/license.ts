@@ -283,9 +283,12 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
 
   /**
    * Writes `record` only if the cache file still holds what was read at the start. Returns undefined when
-   * written; otherwise the verdict from the current on-disk state (no network call).
+   * written. Otherwise nothing is written and the verdict comes from the current on-disk state (no network
+   * call): a record for the same key (env or stored source alike) is judged as it is now, so a newer
+   * revocation wins over the stale start-of-call record. 'gone' means an env key no longer has any on-disk
+   * record (deleted, or replaced by another key): only a fresh successful verify may entitle it then.
    */
-  const writeIfUnchanged = async (record: LicenseCache): Promise<ResolvedLicense | undefined> => {
+  const writeIfUnchanged = async (record: LicenseCache): Promise<ResolvedLicense | 'gone' | undefined> => {
     const current = await readLicenseCacheRaw(deps);
     if (current.raw === startRaw) {
       await writeLicenseCache(record, deps).catch(() => {});
@@ -293,10 +296,11 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
     }
     const onDisk = current.cache;
     if (!onDisk || (envKey && onDisk.key !== envKey)) {
-      // Deactivated (or replaced by another key) while verifying. An env key is judged by the fresh answer.
-      return envKey ? undefined : { kind: 'none' };
+      // Deactivated (or replaced by another key) while verifying.
+      return envKey ? 'gone' : { kind: 'none' };
     }
     const diskAge = now.getTime() - Date.parse(onDisk.verifiedAt);
+    if (!onDisk.valid) return judgeFor(onDisk.key, source, onDisk);
     if (diskAge >= 0 && diskAge < LICENSE_CACHE_TTL_MS) return judgeFor(onDisk.key, source, onDisk);
     if (diskAge >= 0 && diskAge < LICENSE_OFFLINE_GRACE_MS) return judgeFor(onDisk.key, source, onDisk, true);
     return { kind: 'not-entitled', key: onDisk.key, source, reason: staleReason('the stored license changed during the check') };
@@ -319,20 +323,25 @@ export async function resolveLicense(deps: LicenseDeps = {}): Promise<ResolvedLi
     const record = cacheFromVerify(key, result, now);
     if (source === 'stored' || cache) {
       const changed = await writeIfUnchanged(record);
-      if (changed) return changed;
+      // A fresh successful verify entitles an env key even when its on-disk record disappeared.
+      if (changed && changed !== 'gone') return changed;
     }
     return judge(record);
   }
   if (result.kind === 'invalid') {
     if (cache) {
       const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
-      if (changed && source === 'stored') return changed;
+      if (changed && changed !== 'gone') return changed;
     }
     return { kind: 'not-entitled', key, source, reason: result.reason };
   }
   if (cache) {
     const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
-    if (changed && source === 'stored') return changed;
+    if (changed === 'gone') {
+      // The record this grace would rest on was removed during the check: no grace for the env key.
+      return { kind: 'not-entitled', key, source, reason: `${result.reason} and this key has no verified record on this machine any more (the license file changed during the check)` };
+    }
+    if (changed) return changed;
   }
   if (cache && inGrace) return judge(cache, true);
   return {
@@ -387,10 +396,18 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
       stdout('Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n');
       return end(stdout, 0);
     }
-    const known = await readLicenseCache(io);
+    const { raw: startRaw, cache: known } = await readLicenseCacheRaw(io);
     const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : undefined });
+    // Conditional write: if another license command (e.g. deactivate) changed the file while Gumroad was
+    // answering, nothing is written and the user re-runs activate. The key is never printed.
+    const changedDuringActivation = async (): Promise<boolean> => (await readLicenseCacheRaw(io)).raw !== startRaw;
+    const LICENSE_FILE_CHANGED = 'The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n';
     if (result.kind === 'ok') {
       const record = cacheFromVerify(key, result, now);
+      if (await changedDuringActivation()) {
+        stderr(LICENSE_FILE_CHANGED);
+        return end(stderr, 2);
+      }
       await writeLicenseCache(record, io);
       const active = effectiveTier(record, now);
       stdout(`Activated ${tierName(result.tier, config)} license ${maskKey(key)}.\n`);
@@ -401,7 +418,7 @@ export async function runLicense(argv: readonly string[], io: LicenseIo = {}): P
     if (result.kind === 'invalid') {
       // A now-invalid key must not keep a previously valid cache for the same key.
       const stored = await readLicenseCache(io);
-      if (stored && stored.key === key) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
+      if (stored && stored.key === key && !(await changedDuringActivation())) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
     }
     stderr(result.kind === 'invalid'
       ? `License ${maskKey(key)} was not activated: ${result.reason}.\n`

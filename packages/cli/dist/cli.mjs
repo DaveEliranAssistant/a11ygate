@@ -12301,9 +12301,10 @@ async function resolveLicense(deps = {}) {
     }
     const onDisk = current.cache;
     if (!onDisk || envKey && onDisk.key !== envKey) {
-      return envKey ? void 0 : { kind: "none" };
+      return envKey ? "gone" : { kind: "none" };
     }
     const diskAge = now.getTime() - Date.parse(onDisk.verifiedAt);
+    if (!onDisk.valid) return judgeFor(onDisk.key, source, onDisk);
     if (diskAge >= 0 && diskAge < LICENSE_CACHE_TTL_MS) return judgeFor(onDisk.key, source, onDisk);
     if (diskAge >= 0 && diskAge < LICENSE_OFFLINE_GRACE_MS) return judgeFor(onDisk.key, source, onDisk, true);
     return { kind: "not-entitled", key: onDisk.key, source, reason: staleReason("the stored license changed during the check") };
@@ -12321,20 +12322,23 @@ async function resolveLicense(deps = {}) {
     const record = cacheFromVerify(key, result, now);
     if (source === "stored" || cache) {
       const changed = await writeIfUnchanged(record);
-      if (changed) return changed;
+      if (changed && changed !== "gone") return changed;
     }
     return judge(record);
   }
   if (result.kind === "invalid") {
     if (cache) {
       const changed = await writeIfUnchanged(invalidatedCache(cache, result.reason, now));
-      if (changed && source === "stored") return changed;
+      if (changed && changed !== "gone") return changed;
     }
     return { kind: "not-entitled", key, source, reason: result.reason };
   }
   if (cache) {
     const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
-    if (changed && source === "stored") return changed;
+    if (changed === "gone") {
+      return { kind: "not-entitled", key, source, reason: `${result.reason} and this key has no verified record on this machine any more (the license file changed during the check)` };
+    }
+    if (changed) return changed;
   }
   if (cache && inGrace) return judge(cache, true);
   return {
@@ -12384,10 +12388,16 @@ async function runLicense(argv2, io = {}) {
       stdout("Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n");
       return end(stdout, 0);
     }
-    const known = await readLicenseCache(io);
+    const { raw: startRaw, cache: known } = await readLicenseCacheRaw(io);
     const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : void 0 });
+    const changedDuringActivation = async () => (await readLicenseCacheRaw(io)).raw !== startRaw;
+    const LICENSE_FILE_CHANGED = "The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n";
     if (result.kind === "ok") {
       const record = cacheFromVerify(key, result, now);
+      if (await changedDuringActivation()) {
+        stderr(LICENSE_FILE_CHANGED);
+        return end(stderr, 2);
+      }
       await writeLicenseCache(record, io);
       const active = effectiveTier(record, now);
       stdout(`Activated ${tierName(result.tier, config2)} license ${maskKey(key)}.
@@ -12399,7 +12409,7 @@ async function runLicense(argv2, io = {}) {
     }
     if (result.kind === "invalid") {
       const stored = await readLicenseCache(io);
-      if (stored && stored.key === key) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
+      if (stored && stored.key === key && !await changedDuringActivation()) await writeLicenseCache(invalidatedCache(stored, result.reason, now), io);
     }
     stderr(result.kind === "invalid" ? `License ${maskKey(key)} was not activated: ${result.reason}.
 ` : `License ${maskKey(key)} was not activated: ${result.reason}. Try again later.

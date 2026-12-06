@@ -595,6 +595,69 @@ describe('resolveLicense never overwrites a newer cache state (A11Y-R99)', () =>
     expect(await readLicenseCache({ env })).toEqual(newer);
   });
 
+  it('env key + matching cache: a revocation written during verify wins over offline grace on a 503', async () => {
+    const envKeyEnv = { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY };
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const held = heldGumroad(() => new Response('unavailable', { status: 503 }));
+    const pending = resolveLicense({ env: envKeyEnv, config: LIVE, fetch: held.fetchFn, now: () => NOW });
+    await held.inFlight;
+    const revoked = cacheRecord({ verifiedAt: new Date(NOW.getTime() - 60 * 1000).toISOString(), valid: false, invalidReason: 'this purchase was refunded' });
+    await writeLicenseCache(revoked, { env });
+    held.release();
+    expect(await pending).toMatchObject({ kind: 'not-entitled', source: 'env', reason: 'this purchase was refunded' });
+    expect(await readLicenseCache({ env })).toEqual(revoked);
+  });
+
+  it('env key + matching cache deleted during verify: a 503 gives no grace', async () => {
+    const envKeyEnv = { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY };
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const held = heldGumroad(() => new Response('unavailable', { status: 503 }));
+    const pending = resolveLicense({ env: envKeyEnv, config: LIVE, fetch: held.fetchFn, now: () => NOW });
+    await held.inFlight;
+    expect((await cli(['license', 'deactivate'])).stdout).toContain('Removed the stored license');
+    held.release();
+    const result = await pending;
+    expect(result).toMatchObject({ kind: 'not-entitled', source: 'env' });
+    expect((result as { reason: string }).reason).toContain('no verified record on this machine');
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+  });
+
+  it('env key + matching cache deleted during verify: a fresh 200 still entitles (nothing written)', async () => {
+    const envKeyEnv = { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY };
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const held = heldGumroad(() => Response.json({ success: true, purchase: { refunded: false, chargebacked: false } }));
+    const pending = resolveLicense({ env: envKeyEnv, config: LIVE, fetch: held.fetchFn, now: () => NOW });
+    await held.inFlight;
+    await cli(['license', 'deactivate']);
+    held.release();
+    expect(await pending).toMatchObject({ kind: 'entitled', tier: 'report', source: 'env' });
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+  });
+
+  it('license activate never recreates the cache after a concurrent deactivate', async () => {
+    await writeLicenseCache(cacheRecord({ verifiedAt: new Date(NOW.getTime() - 2 * DAY).toISOString() }), { env });
+    const held = heldGumroad(() => Response.json({ success: true, purchase: { refunded: false, chargebacked: false } }));
+    const pending = cli(['license', 'activate', REPORT_KEY], { fetch: held.fetchFn });
+    await held.inFlight;
+    expect((await cli(['license', 'deactivate'])).stdout).toContain('Removed the stored license');
+    held.release();
+    const out = await pending;
+    expect(out.code).toBe(2);
+    expect(out.stderr).toContain('The license file changed during activation');
+    expect(out.stderr).toContain('Re-run a11ygate license activate <key>');
+    expect(`${out.stdout}${out.stderr}`).not.toContain(REPORT_KEY);
+    await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+  });
+
+  it('license activate with no prior file and no concurrent change still stores the license', async () => {
+    const held = heldGumroad(() => Response.json({ success: true, purchase: { refunded: false, chargebacked: false } }));
+    const pending = cli(['license', 'activate', REPORT_KEY], { fetch: held.fetchFn });
+    await held.inFlight;
+    held.release();
+    expect((await pending).code).toBe(0);
+    expect(await readLicenseCache({ env })).toMatchObject({ key: REPORT_KEY, tier: 'report', valid: true });
+  });
+
   it('an env-only key with no cache is still never written to disk', async () => {
     const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: SELLER, now: () => NOW });
     expect(result).toMatchObject({ kind: 'entitled', source: 'env' });
