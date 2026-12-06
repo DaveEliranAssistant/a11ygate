@@ -326,6 +326,17 @@ describe('a11ygate evidence pack', () => {
       expect((await entries()).get('manifest.json')!.toString('utf8')).not.toContain(secret);
     });
 
+    it('checks the raw Jenkins GIT_BRANCH for secrets before stripping origin/', async () => {
+      const raw = 'origin/example-fixture-value';
+      expect(ciBranchFromEnv({ DEPLOY_TOKEN: raw, GIT_BRANCH: raw })).toBeUndefined();
+      expect(ciBranchFromEnv({ DEPLOY_TOKEN: raw, GIT_BRANCH: raw, BRANCH_NAME: 'jk' })).toBe('jk');
+      expect(ciBranchFromEnv({ DEPLOY_TOKEN: 'example-fixture-value', GIT_BRANCH: raw })).toBeUndefined();
+      expect(await commitFor({ committedAt }, { DEPLOY_TOKEN: raw, GIT_BRANCH: raw })).toEqual({ sha: SHA, source: 'git', committedAt });
+      const manifest = (await entries()).get('manifest.json')!.toString('utf8');
+      expect(manifest).not.toContain('example-fixture-value');
+      expect(JSON.parse(manifest).commit?.branch).toBeUndefined();
+    });
+
     it('the known-limits A11Y-R48 bullet describes the CI env fallback (A11Y-R91)', async () => {
       const limits = await readFile(new URL('../docs/known-limits.md', import.meta.url), 'utf8');
       const bullet = limits.split('\n').find((line) => line.includes('commit.branch') && line.includes('A11Y-R48'));

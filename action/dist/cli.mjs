@@ -7419,17 +7419,18 @@ function isSafeBranchName(name) {
 }
 function ciBranchFromEnv(env) {
   const value = (key) => env[key] ?? "";
+  const gitBranch = value("GIT_BRANCH");
   const candidates = [
     value("GITHUB_HEAD_REF"),
     value("GITHUB_REF_TYPE") === "tag" ? "" : value("GITHUB_REF_NAME"),
     value("CI_COMMIT_TAG") ? "" : value("CI_COMMIT_REF_NAME"),
     value("CI_COMMIT_BRANCH"),
     value("BUILD_SOURCEBRANCHNAME"),
-    value("BRANCH_NAME"),
-    value("GIT_BRANCH").replace(/^origin\//, "")
-  ];
+    value("BRANCH_NAME")
+  ].map((raw2) => [raw2, raw2]);
+  candidates.push([gitBranch.replace(/^origin\//, ""), gitBranch]);
   const secrets = secretEnvValues(env, 1);
-  return candidates.find((candidate) => candidate && isSafeBranchName(candidate) && !valueLooksSecret(candidate, secrets));
+  return candidates.find(([candidate, raw2]) => candidate && isSafeBranchName(candidate) && !valueLooksSecret(candidate, secrets) && !valueLooksSecret(raw2, secrets))?.[0];
 }
 function defaultGitHead(cwd) {
   return new Promise((resolve) => {

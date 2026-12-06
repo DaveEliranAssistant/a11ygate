@@ -136,23 +136,27 @@ export function isSafeBranchName(name: string): boolean {
  * (BUILD_SOURCEBRANCHNAME), Jenkins (BRANCH_NAME verbatim, then GIT_BRANCH with a leading
  * `origin/` stripped, since Jenkins prefixes the remote only there; a real branch named
  * `origin/release` in BRANCH_NAME stays `origin/release`). Empty, unsafe or secret-looking
- * values are skipped. Returns undefined when none applies.
+ * values are skipped; for GIT_BRANCH both the raw and the stripped value must pass the secret check. Returns undefined when none applies.
  */
 export function ciBranchFromEnv(env: EnvLike): string | undefined {
   const value = (key: string) => env[key] ?? '';
-  const candidates = [
+  // Each candidate is [branch to record, raw env value]. They differ only for GIT_BRANCH, whose
+  // leading `origin/` is stripped; the secret check covers both so stripping cannot hide a secret.
+  const gitBranch = value('GIT_BRANCH');
+  const candidates: Array<[string, string]> = [
     value('GITHUB_HEAD_REF'),
     value('GITHUB_REF_TYPE') === 'tag' ? '' : value('GITHUB_REF_NAME'),
     value('CI_COMMIT_TAG') ? '' : value('CI_COMMIT_REF_NAME'),
     value('CI_COMMIT_BRANCH'),
     value('BUILD_SOURCEBRANCHNAME'),
     value('BRANCH_NAME'),
-    value('GIT_BRANCH').replace(/^origin\//, ''),
-  ];
+  ].map((raw): [string, string] => [raw, raw]);
+  candidates.push([gitBranch.replace(/^origin\//, ''), gitBranch]);
   // The manifest is written after the pack's credential scan, so never record a value that looks
-  // like a credential or holds a secret environment value.
+  // like a credential or holds a secret environment value (checked on the raw and recorded value).
   const secrets = secretEnvValues(env, 1);
-  return candidates.find((candidate) => candidate && isSafeBranchName(candidate) && !valueLooksSecret(candidate, secrets));
+  return candidates.find(([candidate, raw]) => candidate && isSafeBranchName(candidate)
+    && !valueLooksSecret(candidate, secrets) && !valueLooksSecret(raw, secrets))?.[0];
 }
 
 export function defaultGitHead(cwd: string): Promise<string | null> {
