@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TIERS_CONFIG, type TiersConfig } from '@/packages/cli/src/license-config';
 import type { LicenseCache } from '@/packages/cli/src/license';
 
@@ -11,21 +12,29 @@ import type { LicenseCache } from '@/packages/cli/src/license';
 /** In-process `run()` tests of gated commands inject this so they test the command, not the license gate. */
 export const ENFORCEMENT_OFF: { config: TiersConfig } = { config: { ...TIERS_CONFIG, enforcementEnabled: false } };
 
+/** Preload that makes a spawned CLI exit 97 with a loud marker instead of fetching any non-localhost URL. */
+export const NO_EXTERNAL_NETWORK_PRELOAD = pathToFileURL(path.resolve(__dirname, '..', 'scripts', 'no-external-network.mjs')).href;
+
 /**
  * Tests that spawn the bundled CLI cannot inject a config, so they get a freshly verified Pro license
  * (all tiers) in a private config dir instead: the CLI reads it without any network call when enforcement
- * is on, and ignores it when enforcement is off. Returns the env to merge into the child process env.
+ * is on, and ignores it when enforcement is off. `verifiedAt` must be "now" as the spawned CLI sees it
+ * (pass the fixed clock when the child runs with one). Returns the env to merge into the child process env:
+ * it also preloads scripts/no-external-network.mjs, so a child that ever tried to verify against Gumroad
+ * would exit 97 with A11YGATE_EXTERNAL_NETWORK_BLOCKED instead of reaching the network, and drops
+ * A11YGATE_LICENSE_KEY so an outer key can never win over the seeded record.
  * `dir` must be a directory the caller already cleans up.
  */
-export function seedProLicense(dir: string): { XDG_CONFIG_HOME: string } {
+export function seedProLicense(dir: string, verifiedAt: Date = new Date()): { XDG_CONFIG_HOME: string; NODE_OPTIONS: string; A11YGATE_LICENSE_KEY: string } {
   const pro = TIERS_CONFIG.tiers.find(t => t.id === 'pro');
   if (!pro) throw new Error('config/pricing-tiers.json has no pro tier');
   const record: LicenseCache = {
     schemaVersion: 1, key: 'TEST0000-TEST0000-TEST0000-PRO0', productId: pro.gumroadProductId, tier: 'pro',
-    verifiedAt: new Date().toISOString(), valid: true, subscription: { cancelledAt: null, failedAt: null, endedAt: null },
+    verifiedAt: verifiedAt.toISOString(), valid: true, subscription: { cancelledAt: null, failedAt: null, endedAt: null },
   };
   const configHome = path.join(dir, '.a11ygate-test-config');
   mkdirSync(path.join(configHome, 'a11ygate'), { recursive: true, mode: 0o700 });
   writeFileSync(path.join(configHome, 'a11ygate', 'license.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-  return { XDG_CONFIG_HOME: configHome };
+  const nodeOptions = [process.env.NODE_OPTIONS, `--import=${NO_EXTERNAL_NETWORK_PRELOAD}`].filter(Boolean).join(' ');
+  return { XDG_CONFIG_HOME: configHome, NODE_OPTIONS: nodeOptions, A11YGATE_LICENSE_KEY: '' };
 }

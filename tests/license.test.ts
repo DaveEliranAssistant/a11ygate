@@ -17,6 +17,8 @@ import { GUMROAD_VERIFY_URL, TIERS_CONFIG, isConfigured, isEnforced, type TiersC
 import { helpText } from '@/packages/cli/src/help';
 import { run } from '@/packages/cli/src/run';
 import { blockNetwork } from './network-guard';
+import { NO_EXTERNAL_NETWORK_PRELOAD, seedProLicense } from './license-fixture';
+import { spawnSync } from 'node:child_process';
 
 /** Explicit test config with enforcement switched on (the shipped config keeps it off). */
 const LIVE: TiersConfig = {
@@ -662,6 +664,33 @@ describe('resolveLicense never overwrites a newer cache state (A11Y-R99)', () =>
     const result = await resolveLicense({ env: { ...env, A11YGATE_LICENSE_KEY: REPORT_KEY }, config: LIVE, fetch: SELLER, now: () => NOW });
     expect(result).toMatchObject({ kind: 'entitled', source: 'env' });
     await expect(stat(licenseCacheFile({ env }))).rejects.toThrow();
+  });
+});
+
+describe('spawned CLI test seeding (A11Y-R99)', () => {
+  it('the no-external-network preload exits 97 with a loud marker before any non-localhost fetch is sent', () => {
+    // blocked.invalid never resolves; the preload exits before the real fetch runs anyway.
+    const blocked = spawnSync(process.execPath, ['--import', NO_EXTERNAL_NETWORK_PRELOAD, '-e', "fetch('https://blocked.invalid/v2/licenses/verify').then(() => process.exit(0), () => process.exit(3))"], { encoding: 'utf8' });
+    expect(blocked.status).toBe(97);
+    expect(blocked.stderr).toContain('A11YGATE_EXTERNAL_NETWORK_BLOCKED: refused fetch to blocked.invalid');
+    // Localhost stays allowed (connection refused on a closed port is a normal fetch error, exit 3).
+    const local = spawnSync(process.execPath, ['--import', NO_EXTERNAL_NETWORK_PRELOAD, '-e', "fetch('http://127.0.0.1:9/').then(() => process.exit(0), () => process.exit(3))"], { encoding: 'utf8' });
+    expect(local.status).toBe(3);
+  });
+
+  it('seedProLicense writes a record that is fresh at the given clock and preloads the guard', async () => {
+    const seeded = seedProLicense(dir, NOW);
+    expect(seeded.NODE_OPTIONS).toContain(`--import=${NO_EXTERNAL_NETWORK_PRELOAD}`);
+    expect(seeded.A11YGATE_LICENSE_KEY).toBe('');
+    const pro = TIERS_CONFIG.tiers.find(t => t.id === 'pro')!;
+    const seededEnv = { XDG_CONFIG_HOME: seeded.XDG_CONFIG_HOME, A11YGATE_LICENSE_KEY: '' } as unknown as NodeJS.ProcessEnv;
+    const calls: Call[] = [];
+    const result = await resolveLicense({
+      env: seededEnv, config: { ...TIERS_CONFIG, enforcementEnabled: true }, fetch: gumroad({}, calls), now: () => NOW,
+    });
+    expect(result).toMatchObject({ kind: 'entitled', tier: 'pro', source: 'stored' });
+    expect(calls).toEqual([]);
+    expect((await readLicenseCache({ env: seededEnv }))?.productId).toBe(pro.gumroadProductId);
   });
 });
 
