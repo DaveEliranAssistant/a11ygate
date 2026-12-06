@@ -7141,6 +7141,10 @@ var SECRET_PATTERNS = [
 function isTextPath(path24) {
   return /\.(json|md|html|xml|sarif|txt)$/i.test(path24);
 }
+function valueLooksSecret(value, envValues) {
+  if (SECRET_PATTERNS.some(([, pattern]) => pattern.test(value))) return true;
+  return envValues.some((secret) => secret.length > 0 && (value === secret || secret.length >= 8 && value.includes(secret)));
+}
 function findSecret(files, envValues) {
   for (const file of files) {
     const text = Buffer.from(file.data).toString(isTextPath(file.path) ? "utf8" : "latin1");
@@ -7351,7 +7355,11 @@ Options:
   --commit <sha>   Commit SHA to record. Default: git HEAD of the current directory;
                    if neither is available the manifest records it as unavailable.
                    Inside a git work tree the commit time (git log -1 --format=%cI) and,
-                   for the checked-out HEAD, the branch are recorded too.
+                   for the checked-out HEAD, the branch are recorded too. On a detached CI
+                   checkout the branch falls back to the CI environment (GITHUB_HEAD_REF,
+                   GITHUB_REF_NAME, CI_COMMIT_REF_NAME, CI_COMMIT_BRANCH,
+                   BUILD_SOURCEBRANCHNAME, BRANCH_NAME, GIT_BRANCH), only when the recorded
+                   commit is the checked-out HEAD; the SHA never does.
 
 The pack contains report.md and report.html (scope, what automated testing cannot cover,
 disclaimer), scan/ (JSON, Markdown, HTML, SARIF, JUnit), engines/<id>.json and screenshots/
@@ -7398,11 +7406,33 @@ async function defaultGitCommitMeta(cwd, sha) {
   const committedAt = await git(cwd, ["log", "-1", "--format=%cI", sha, "--"]);
   if (committedAt && COMMITTED_AT_PATTERN.test(committedAt) && !Number.isNaN(Date.parse(committedAt))) meta.committedAt = committedAt;
   const [head, resolved] = await Promise.all([git(cwd, ["rev-parse", "--verify", "HEAD"]), git(cwd, ["rev-parse", "--verify", `${sha}^{commit}`])]);
+  if (head) meta.isHead = resolved === head;
   if (head && resolved && head === resolved) {
     const branch = await git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
-    if (branch && branch.length <= 255 && !/[\s\0]/.test(branch)) meta.branch = branch;
+    if (branch && isRecordableGitBranch(branch)) meta.branch = branch;
   }
   return meta;
+}
+function isRecordableGitBranch(name) {
+  return name.length > 0 && name.length <= 255 && !/[\s\0]/.test(name);
+}
+function isSafeBranchName(name) {
+  return name.length > 0 && name.length <= 255 && !/[\s\0\x00-\x1f\x7f\\:~^?*[]/.test(name) && !name.includes("@{") && name !== "@" && !name.includes("..") && !name.includes("//") && !name.startsWith("/") && !name.endsWith("/") && !name.startsWith("-") && name.split("/").every((segment) => segment !== "." && !segment.startsWith(".") && !segment.endsWith(".") && !segment.endsWith(".lock"));
+}
+function ciBranchFromEnv(env) {
+  const value = (key) => env[key] ?? "";
+  const gitBranch = value("GIT_BRANCH");
+  const candidates = [
+    value("GITHUB_HEAD_REF"),
+    value("GITHUB_REF_TYPE") === "tag" ? "" : value("GITHUB_REF_NAME"),
+    value("CI_COMMIT_TAG") ? "" : value("CI_COMMIT_REF_NAME"),
+    value("CI_COMMIT_BRANCH"),
+    value("BUILD_SOURCEBRANCHNAME"),
+    value("BRANCH_NAME")
+  ].map((raw2) => [raw2, raw2]);
+  candidates.push([gitBranch.replace(/^origin\//, ""), gitBranch]);
+  const secrets = secretEnvValues(env, 1);
+  return candidates.find(([candidate, raw2]) => candidate && isSafeBranchName(candidate) && !valueLooksSecret(candidate, secrets) && !valueLooksSecret(raw2, secrets))?.[0];
 }
 function defaultGitHead(cwd) {
   return new Promise((resolve) => {
@@ -7500,7 +7530,11 @@ Run a11ygate evidence --help for usage.
   if (commit.sha) {
     const meta = await (io.gitCommitMeta ?? defaultGitCommitMeta)(cwd, commit.sha).catch(() => ({}));
     if (meta.committedAt && COMMITTED_AT_PATTERN.test(meta.committedAt) && !Number.isNaN(Date.parse(meta.committedAt))) commit.committedAt = meta.committedAt;
-    if (meta.branch) commit.branch = meta.branch;
+    if (meta.branch && isRecordableGitBranch(meta.branch)) commit.branch = meta.branch;
+    else if (meta.isHead !== false) {
+      const ciBranch = ciBranchFromEnv(io.env ?? process.env);
+      if (ciBranch) commit.branch = ciBranch;
+    }
   }
   const result = buildEvidencePack({
     scanJson,

@@ -8,6 +8,8 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
+- **A11Y-R91:** `a11ygate evidence pack` records `commit.branch` from the CI environment (GitHub, GitLab, Azure DevOps, Jenkins) when git HEAD is detached; git still wins, the SHA and commit time still come only from git or `--commit`.
+
 - **A11Y-R88:** The default web app findings CSV export now ends with the standard automated-testing disclaimer row.
 
 - **A11Y-R87:** `a11ygate --help` and `a11ygate doctor --help` now list `--debug` / `A11YGATE_DEBUG=1` (prints the stack of an unexpected error; default off). Debug behaviour is unchanged.
