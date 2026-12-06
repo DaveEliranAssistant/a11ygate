@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { connection } from 'next/server';
 import { CheckoutButton } from '@/components/CheckoutButton';
+import { PaidTiers } from '@/components/PaidTiers';
 import { annualPrice, isPricingEnabled, getPilotRequestHref, pricing } from '@/lib/billing';
 import { AUTOMATED_TESTING_DISCLAIMER, SAMPLE_DELIVERABLES_URL } from '@/lib/copy';
 import { pilot } from '@/lib/pilot-offer';
@@ -27,6 +28,8 @@ export default async function PricingPage() {
         <li>Generate evidence reports and export findings for developer handoff.</li>
         <li>Track changes across scans using evidence packs and trend reports.</li>
       </ul>
+
+      <PaidTiers />
 
       <h2>{pilot.length} {pilot.price} pilot</h2>
       <p>Try the regression gate in your CI and review the evidence it produces.</p>

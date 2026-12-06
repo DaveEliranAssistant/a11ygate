@@ -18,6 +18,7 @@ import { run } from '@/packages/cli/src/run';
 import { runScan, type ScanEngineFactory } from '@/packages/cli/src/scan';
 import { parseTrendArgs, TREND_HTML, TREND_JSON } from '@/packages/cli/src/trend';
 import { blockNetwork } from './network-guard';
+import { ENFORCEMENT_OFF } from './license-fixture';
 
 const ORIGIN = 'https://site.test';
 const DEQUE = 'https://dequeuniversity.com/rules/axe/4.14';
@@ -89,7 +90,7 @@ async function writeFixturePacks(committedAt: readonly (string | undefined)[] = 
 
 async function trendFor(packs: string, extra: string[] = []): Promise<{ code: number; err: string; trend: TrendReport; html: string }> {
   let err = '';
-  const code = await run(['trend', packs, ...extra], { cwd: dir, stdout: () => undefined, stderr: (c) => { err += c; } });
+  const code = await run(['trend', packs, ...extra], { cwd: dir, license: ENFORCEMENT_OFF, stdout: () => undefined, stderr: (c) => { err += c; } });
   const trend = JSON.parse(await readFile(path.join(packs, TREND_JSON), 'utf8')) as TrendReport;
   return { code, err, trend, html: await readFile(path.join(packs, TREND_HTML), 'utf8') };
 }
@@ -145,7 +146,7 @@ describe('a11ygate trend', () => {
     const packs = await writeFixturePacks();
     const guard = blockNetwork();
     try {
-      const code = await run(['trend', packs, '--out-dir', path.join(dir, 'trend-out')], { cwd: dir, stdout: () => undefined, stderr: () => undefined });
+      const code = await run(['trend', packs, '--out-dir', path.join(dir, 'trend-out')], { cwd: dir, license: ENFORCEMENT_OFF, stdout: () => undefined, stderr: () => undefined });
       expect(code).toBe(0);
     } finally {
       guard.restore();
@@ -258,7 +259,7 @@ describe('a11ygate trend', () => {
     expect(parseTrendArgs(['a', '--nope'])).toEqual({ ok: false, error: 'Unknown trend option --nope.' });
     let err = '';
     await mkdir(path.join(dir, 'empty'));
-    expect(await run(['trend', 'empty'], { cwd: dir, stdout: () => undefined, stderr: (c) => { err += c; } })).toBe(2);
+    expect(await run(['trend', 'empty'], { cwd: dir, license: ENFORCEMENT_OFF, stdout: () => undefined, stderr: (c) => { err += c; } })).toBe(2);
     expect(err).toContain('no evidence packs found');
     let out = '';
     expect(await run(['trend', '--help'], { cwd: dir, stdout: (c) => { out += c; } })).toBe(0);

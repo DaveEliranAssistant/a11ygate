@@ -79,15 +79,15 @@ function pagePath(url) {
   const trimmed = url.trim();
   try {
     const parsed = new URL(trimmed);
-    let path24 = parsed.pathname || "/";
-    if (path24.length > 1 && path24.endsWith("/")) path24 = path24.slice(0, -1);
-    return path24 || "/";
+    let path25 = parsed.pathname || "/";
+    if (path25.length > 1 && path25.endsWith("/")) path25 = path25.slice(0, -1);
+    return path25 || "/";
   } catch {
     const withoutQuery = trimmed.split(/[?#]/)[0] ?? "";
     if (withoutQuery.length === 0) return "/";
-    let path24 = withoutQuery.startsWith("/") ? withoutQuery : `/${withoutQuery}`;
-    if (path24.length > 1 && path24.endsWith("/")) path24 = path24.slice(0, -1);
-    return path24;
+    let path25 = withoutQuery.startsWith("/") ? withoutQuery : `/${withoutQuery}`;
+    if (path25.length > 1 && path25.endsWith("/")) path25 = path25.slice(0, -1);
+    return path25;
   }
 }
 function fingerprint(ruleId, selector, url) {
@@ -176,9 +176,9 @@ function compareText(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 function componentGroupKey(finding2) {
-  const path24 = (finding2.selectors ?? [finding2.selector]).map(normaliseSelector);
+  const path25 = (finding2.selectors ?? [finding2.selector]).map(normaliseSelector);
   const html = normalizedComponentHtml(finding2.html);
-  return JSON.stringify([finding2.ruleId, path24, html, !html || path24.every((p) => !p) ? finding2.pageUrl : ""]);
+  return JSON.stringify([finding2.ruleId, path25, html, !html || path25.every((p) => !p) ? finding2.pageUrl : ""]);
 }
 function groupSharedComponents(findings) {
   const buckets = /* @__PURE__ */ new Map();
@@ -209,8 +209,8 @@ function groupSharedComponents(findings) {
 }
 
 // packages/cli/src/run.ts
-import { mkdir as mkdir11, readFile as readFile11, realpath as realpath3, stat as stat7, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
-import path23 from "node:path";
+import { mkdir as mkdir12, readFile as readFile12, realpath as realpath3, stat as stat7, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
+import path24 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // lib/copy.ts
@@ -722,21 +722,21 @@ function isRecord(value) {
 function stripBom(text) {
   return text.replace(/^\uFEFF/, "").trim();
 }
-function readImpact(value, path24) {
+function readImpact(value, path25) {
   if (value === null || isImpact(value)) return { ok: true, impact: value };
   return {
     ok: false,
-    error: `${path24} must be minor, moderate, serious, critical, or null`
+    error: `${path25} must be minor, moderate, serious, critical, or null`
   };
 }
-function readTarget(value, path24) {
+function readTarget(value, path25) {
   if (!Array.isArray(value) || value.length === 0) {
-    return `${path24}.target must be an array of strings`;
+    return `${path25}.target must be an array of strings`;
   }
   const flat = [];
   for (const part of value) {
     if (typeof part === "string") {
-      if (part.trim().length === 0) return `${path24}.target must be an array of strings`;
+      if (part.trim().length === 0) return `${path25}.target must be an array of strings`;
       flat.push(part);
       continue;
     }
@@ -744,52 +744,52 @@ function readTarget(value, path24) {
       flat.push(part.join(" "));
       continue;
     }
-    return `${path24}.target must be an array of strings`;
+    return `${path25}.target must be an array of strings`;
   }
   return flat;
 }
-function validateNode(value, path24) {
-  if (!isRecord(value)) return `${path24} must be an object`;
-  const target = readTarget(value.target, path24);
+function validateNode(value, path25) {
+  if (!isRecord(value)) return `${path25} must be an object`;
+  const target = readTarget(value.target, path25);
   if (typeof target === "string") return target;
-  if (typeof value.html !== "string") return `${path24}.html must be a string`;
+  if (typeof value.html !== "string") return `${path25}.html must be a string`;
   const node = {
     target,
     html: value.html
   };
   if (Object.prototype.hasOwnProperty.call(value, "impact")) {
-    const impact = readImpact(value.impact, `${path24}.impact`);
+    const impact = readImpact(value.impact, `${path25}.impact`);
     if (!impact.ok) return impact.error;
     node.impact = impact.impact;
   }
   return node;
 }
-function validateViolation(value, path24) {
-  if (!isRecord(value)) return `${path24} must be an object`;
+function validateViolation(value, path25) {
+  if (!isRecord(value)) return `${path25} must be an object`;
   if (typeof value.id !== "string" || value.id.trim().length === 0) {
-    return `${path24}.id must be a non-empty string`;
+    return `${path25}.id must be a non-empty string`;
   }
   if (!Object.prototype.hasOwnProperty.call(value, "impact")) {
-    return `${path24}.impact is missing`;
+    return `${path25}.impact is missing`;
   }
-  const impact = readImpact(value.impact, `${path24}.impact`);
+  const impact = readImpact(value.impact, `${path25}.impact`);
   if (!impact.ok) return impact.error;
-  if (!Array.isArray(value.tags)) return `${path24}.tags must be an array of strings`;
+  if (!Array.isArray(value.tags)) return `${path25}.tags must be an array of strings`;
   if (!value.tags.every((tag) => typeof tag === "string")) {
-    return `${path24}.tags must be an array of strings`;
+    return `${path25}.tags must be an array of strings`;
   }
   if (typeof value.help !== "string" || value.help.trim().length === 0) {
-    return `${path24}.help must be a non-empty string`;
+    return `${path25}.help must be a non-empty string`;
   }
   if (typeof value.helpUrl !== "string" || value.helpUrl.trim().length === 0) {
-    return `${path24}.helpUrl must be a non-empty string`;
+    return `${path25}.helpUrl must be a non-empty string`;
   }
   if (!Array.isArray(value.nodes) || value.nodes.length === 0) {
-    return `${path24}.nodes must contain at least one node`;
+    return `${path25}.nodes must contain at least one node`;
   }
   const nodes = [];
   for (let index = 0; index < value.nodes.length; index += 1) {
-    const node = validateNode(value.nodes[index], `${path24}.nodes[${index}]`);
+    const node = validateNode(value.nodes[index], `${path25}.nodes[${index}]`);
     if (typeof node === "string") return node;
     nodes.push(node);
   }
@@ -805,37 +805,37 @@ function validateViolation(value, path24) {
 function isSynthetic(value) {
   return typeof value._fixture === "string" && /synthetic/i.test(value._fixture);
 }
-function validateResult(value, path24) {
-  if (!isRecord(value)) return `${path24} must be an axe result object`;
+function validateResult(value, path25) {
+  if (!isRecord(value)) return `${path25} must be an axe result object`;
   if (typeof value.url !== "string" || value.url.trim().length === 0) {
-    return `${path24}.url must be a non-empty string`;
+    return `${path25}.url must be a non-empty string`;
   }
   if (!isIsoTimestamp(value.timestamp)) {
-    return `${path24}.timestamp must be an ISO date string`;
+    return `${path25}.timestamp must be an ISO date string`;
   }
   if (!isRecord(value.testEngine) || typeof value.testEngine.version !== "string" || value.testEngine.version.trim().length === 0) {
-    return `${path24}.testEngine.version must be a non-empty string`;
+    return `${path25}.testEngine.version must be a non-empty string`;
   }
-  if (!Array.isArray(value.violations)) return `${path24}.violations must be an array`;
+  if (!Array.isArray(value.violations)) return `${path25}.violations must be an array`;
   for (const key of ["toolOptions", "scanConfig", "testEnvironment"]) {
-    if (key in value && !isRecord(value[key])) return `${path24}.${key} must be an object`;
+    if (key in value && !isRecord(value[key])) return `${path25}.${key} must be an object`;
   }
-  if ("scanStatus" in value && value.scanStatus !== "complete" && value.scanStatus !== "failed") return `${path24}.scanStatus must be complete or failed`;
-  if ("scanError" in value && (typeof value.scanError !== "string" || !value.scanError.trim())) return `${path24}.scanError must be a non-empty string`;
-  if (value.scanError && value.scanStatus !== "failed") return `${path24}.scanError requires scanStatus failed; contradictory scan success is unsupported`;
-  if (value.scanStatus === "failed" && !value.scanError) return `${path24}.scanError is required for failed scans`;
+  if ("scanStatus" in value && value.scanStatus !== "complete" && value.scanStatus !== "failed") return `${path25}.scanStatus must be complete or failed`;
+  if ("scanError" in value && (typeof value.scanError !== "string" || !value.scanError.trim())) return `${path25}.scanError must be a non-empty string`;
+  if (value.scanError && value.scanStatus !== "failed") return `${path25}.scanError requires scanStatus failed; contradictory scan success is unsupported`;
+  if (value.scanStatus === "failed" && !value.scanError) return `${path25}.scanError is required for failed scans`;
   const incomplete = [];
   if ("incomplete" in value) {
-    if (!Array.isArray(value.incomplete)) return `${path24}.incomplete must be an array`;
+    if (!Array.isArray(value.incomplete)) return `${path25}.incomplete must be an array`;
     for (let i = 0; i < value.incomplete.length; i++) {
-      const item = validateViolation(value.incomplete[i], `${path24}.incomplete[${i}]`);
+      const item = validateViolation(value.incomplete[i], `${path25}.incomplete[${i}]`);
       if (typeof item === "string") return item;
       incomplete.push(item);
     }
   }
   const violations = [];
   for (let index = 0; index < value.violations.length; index += 1) {
-    const violation = validateViolation(value.violations[index], `${path24}.violations[${index}]`);
+    const violation = validateViolation(value.violations[index], `${path25}.violations[${index}]`);
     if (typeof violation === "string") return violation;
     violations.push(violation);
   }
@@ -936,7 +936,7 @@ function parseAxeDocuments(documents) {
 function findingsFromResults(results) {
   const byFingerprint = /* @__PURE__ */ new Map();
   for (const result of results) {
-    const path24 = pagePath(result.url);
+    const path25 = pagePath(result.url);
     for (const violation of result.violations) {
       for (const node of violation.nodes) {
         const selector = node.target.join(" ");
@@ -951,7 +951,7 @@ function findingsFromResults(results) {
           selector,
           html: node.html,
           url: result.url,
-          path: path24,
+          path: path25,
           engineVersion: result.testEngine.version,
           timestamp: result.timestamp
         };
@@ -2234,6 +2234,7 @@ Usage:
                        (see a11ygate evidence --help)
   a11ygate trend <dir-of-evidence-packs> [--out-dir <dir>]
                        (see a11ygate trend --help)
+  a11ygate license activate <key> | status | deactivate   Paid-tier license (see license --help)
 
 Options:
   -c, --current <file>         Current axe-core JSON. Repeat for more than one file.
@@ -2503,7 +2504,7 @@ async function scanInteractionStates(page, url, options, scan2, active, timeoutM
   const maxStates = typeof options.auto === "object" ? options.auto.maxStates ?? 20 : 20;
   let autoUsed = 0;
   let used = 0;
-  const run2 = async (name, steps, index, path24) => {
+  const run2 = async (name, steps, index, path25) => {
     let children = [];
     let visibleBefore = [];
     const label = new URL(url);
@@ -2533,8 +2534,8 @@ async function scanInteractionStates(page, url, options, scan2, active, timeoutM
         }
       };
       if (steps) for (const step of steps) await perform(page.locator(step.selector), step.action, step.key);
-      else if (path24) {
-        for (const control of path24) {
+      else if (path25) {
+        for (const control of path25) {
           visibleBefore = await revealedControls(page);
           await perform(page.locator(control.selector), "click");
           await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -2544,7 +2545,7 @@ async function scanInteractionStates(page, url, options, scan2, active, timeoutM
       record.result = await scan2(label.href);
       if (record.result) record.result.scanConfig = { ...record.result.scanConfig, readOnly: false, interactionState: name };
       record.scanStatus = "complete";
-      if (path24 && path24.length < depth) children = (await revealedControls(page, path24.at(-1))).filter((c) => !visibleBefore.some((before) => before.selector === c.selector));
+      if (path25 && path25.length < depth) children = (await revealedControls(page, path25.at(-1))).filter((c) => !visibleBefore.some((before) => before.selector === c.selector));
     } catch (error) {
       record.error = `Step ${stepNumber || 1}: ${error instanceof Error ? error.message.split("\n")[0] : "Interaction failed."}`;
     } finally {
@@ -2561,11 +2562,11 @@ async function scanInteractionStates(page, url, options, scan2, active, timeoutM
     await page.goto(url, { waitUntil: "load", timeout: timeoutMs });
     active(true);
     const roots = options.auto ? await revealedControls(page) : [];
-    const explore = async (path24) => {
-      if (autoUsed >= maxStates || used + path24.length > options.budget) return;
+    const explore = async (path25) => {
+      if (autoUsed >= maxStates || used + path25.length > options.budget) return;
       autoUsed++;
-      const children = await run2(path24.map((c) => c.name).join(">"), void 0, void 0, path24);
-      for (const child of children) await explore([...path24, child]);
+      const children = await run2(path25.map((c) => c.name).join(">"), void 0, void 0, path25);
+      for (const child of children) await explore([...path25, child]);
     };
     for (const root of roots) await explore([root]);
   }
@@ -3735,7 +3736,7 @@ import path3 from "node:path";
 async function writeFileAtomic(file, data, deps = {}) {
   const tmp = path3.join(path3.dirname(file), `.${path3.basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   try {
-    await writeFile(tmp, data, { encoding: "utf8", flag: "wx" });
+    await writeFile(tmp, data, { encoding: "utf8", flag: "wx", ...deps.mode === void 0 ? {} : { mode: deps.mode } });
     await (deps.rename ?? fsRename)(tmp, file);
   } catch (error) {
     await unlink(tmp).catch(() => {
@@ -6933,8 +6934,8 @@ function crc32(data) {
 var DOS_TIME = 0;
 var DOS_DATE = 0 << 9 | 1 << 5 | 1;
 var MAX_ZIP_BYTES = 4294967295 - 1;
-function shouldStore(path24) {
-  return /\.(png|jpe?g|webp|gif)$/i.test(path24);
+function shouldStore(path25) {
+  return /\.(png|jpe?g|webp|gif)$/i.test(path25);
 }
 function createZip(entries2) {
   const local = [];
@@ -7138,8 +7139,8 @@ var SECRET_PATTERNS = [
   ["authentication header or cookie", /(?:^|[\r\n])\s*(?:authorization|proxy-authorization|cookie|set-cookie)\s*:\s*\S+/i],
   ["bearer token", /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/]
 ];
-function isTextPath(path24) {
-  return /\.(json|md|html|xml|sarif|txt)$/i.test(path24);
+function isTextPath(path25) {
+  return /\.(json|md|html|xml|sarif|txt)$/i.test(path25);
 }
 function findSecret(files, envValues) {
   for (const file of files) {
@@ -7288,8 +7289,8 @@ function buildEvidencePack(input) {
     ["scan/a11ygate-scan.sarif", () => toSarif(formatReport)],
     ["scan/a11ygate-scan.junit.xml", () => toJunit(formatReport)]
   ];
-  for (const [path24, make] of generated) {
-    if (!files.has(path24)) files.set(path24, { path: path24, data: Buffer.from(make(), "utf8"), source: "generated" });
+  for (const [path25, make] of generated) {
+    if (!files.has(path25)) files.set(path25, { path: path25, data: Buffer.from(make(), "utf8"), source: "generated" });
   }
   const engineFiles = [...files.keys()].flatMap((p) => /^engines\/([a-z]+)\.json$/.exec(p)?.[1] ?? []);
   const engines = engineManifest(report, engineFiles);
@@ -7343,7 +7344,7 @@ function evidenceHelpText() {
   return `a11ygate evidence pack \u2014 bundle one scan's outputs into a single zip
 
 Usage:
-  a11ygate evidence pack --from <scan-out-dir> [--out <file.zip>] [--commit <sha>]
+  a11ygate evidence pack --from <scan-out-dir> [--out <file.zip>] [--commit <sha>] [--if-licensed]
 
 Options:
   --from <dir>     The --out-dir of an a11ygate scan (must contain a11ygate-scan.json).
@@ -7352,6 +7353,8 @@ Options:
                    if neither is available the manifest records it as unavailable.
                    Inside a git work tree the commit time (git log -1 --format=%cI) and,
                    for the checked-out HEAD, the branch are recorded too.
+  --if-licensed    For CI templates: when paid-tier enforcement is on and this machine has no
+                   license for the evidence pack, print a short note and exit 0 instead of 2.
 
 The pack contains report.md and report.html (scope, what automated testing cannot cover,
 disclaimer), scan/ (JSON, Markdown, HTML, SARIF, JUnit), engines/<id>.json and screenshots/
@@ -7371,6 +7374,10 @@ function parseEvidenceArgs(argv2) {
     const token = argv2[index] ?? "";
     const eq = token.indexOf("=");
     const name = eq === -1 ? token : token.slice(0, eq);
+    if (token === "--if-licensed") {
+      options.ifLicensed = true;
+      continue;
+    }
     if (name !== "--from" && name !== "--out" && name !== "--commit") {
       return { ok: false, error: token.startsWith("-") ? `Unknown evidence option ${token}.` : `Unexpected argument ${token}.` };
     }
@@ -8726,7 +8733,7 @@ import path16 from "node:path";
 import { createInterface as createInterface3 } from "node:readline/promises";
 
 // integrations/azure-devops/a11ygate.yml
-var a11ygate_default = "# A11yGate step template for Azure Pipelines.\n# Automated testing only. Not a WCAG audit, certification or legal advice.\n#\n# Reference a reviewed copy from a repository you own (see docs/integrations/azure-devops.md):\n#   steps:\n#     - template: integrations/azure-devops/a11ygate.yml@a11ygate\n#       parameters:\n#         url: 'http://127.0.0.1:3000'\n#\n# Scan only a local or explicitly authorized application. Start it in an earlier step.\n# Steps use `script:`, which runs bash on Linux/macOS and cmd.exe on Windows; every\n# command below is written to behave the same in both shells.\nparameters:\n  - name: url\n    type: string\n    default: 'http://127.0.0.1:3000'\n  - name: failOn\n    type: string\n    default: serious\n    values: [minor, moderate, serious, critical, none]\n  - name: crawl\n    type: number\n    default: 1\n  - name: outDir\n    type: string\n    default: a11y\n  - name: nodeVersion\n    type: string\n    default: '22.x'\n  - name: installCommand\n    type: string\n    default: 'npm ci'\n  - name: installBrowsers\n    type: boolean\n    default: true\n  - name: artifactName\n    type: string\n    default: a11ygate\n\nsteps:\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-node-v1\n  # The version is always passed explicitly; the task's own default (10.x) is never used.\n  - task: UseNode@1\n    displayName: 'A11yGate: use Node.js'\n    inputs:\n      versionSource: spec\n      version: '${{ parameters.nodeVersion }}'\n      checkLatest: false\n\n  - script: ${{ parameters.installCommand }}\n    displayName: 'A11yGate: install dependencies'\n\n  - ${{ if eq(parameters.installBrowsers, true) }}:\n      - script: npx --no-install playwright install --with-deps chromium\n        displayName: 'A11yGate: install Chromium'\n\n  # Exit 1 = findings at or above failOn; exit 2 = setup/scan error. Either fails this step and the job.\n  - script: npx --no-install a11ygate scan \"${{ parameters.url }}\" --crawl ${{ parameters.crawl }} --fail-on ${{ parameters.failOn }} --format junit,sarif --out-dir ${{ parameters.outDir }}\n    name: a11ygateScan\n    displayName: 'A11yGate: scan (fail-on ${{ parameters.failOn }})'\n\n  - script: npx --no-install a11ygate evidence pack --from ${{ parameters.outDir }} --out ${{ parameters.outDir }}/a11ygate-evidence.zip --commit $(Build.SourceVersion)\n    name: a11ygateEvidence\n    displayName: 'A11yGate: evidence pack'\n    condition: succeededOrFailed()\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-test-results-v2\n  - task: PublishTestResults@2\n    displayName: 'A11yGate: publish JUnit results'\n    condition: succeededOrFailed()\n    inputs:\n      testResultsFormat: JUnit\n      testResultsFiles: '${{ parameters.outDir }}/a11ygate-scan.junit.xml'\n      searchFolder: '$(System.DefaultWorkingDirectory)'\n      testRunTitle: A11yGate\n      failTaskOnFailedTests: false\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-build-artifacts-v1\n  # HTML/Markdown/JSON reports, engine evidence, SARIF and the evidence pack zip.\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish reports and evidence pack'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}'\n      ArtifactName: '${{ parameters.artifactName }}'\n      publishLocation: Container\n\n  # The SARIF SAST Scans Tab extension (sariftools.scans) reads *.sarif from an artifact named CodeAnalysisLogs.\n  # https://marketplace.visualstudio.com/items?itemName=sariftools.scans\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish SARIF (CodeAnalysisLogs)'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}/a11ygate-scan.sarif'\n      ArtifactName: CodeAnalysisLogs\n      publishLocation: Container\n";
+var a11ygate_default = "# A11yGate step template for Azure Pipelines.\n# Automated testing only. Not a WCAG audit, certification or legal advice.\n#\n# Reference a reviewed copy from a repository you own (see docs/integrations/azure-devops.md):\n#   steps:\n#     - template: integrations/azure-devops/a11ygate.yml@a11ygate\n#       parameters:\n#         url: 'http://127.0.0.1:3000'\n#\n# Scan only a local or explicitly authorized application. Start it in an earlier step.\n# Steps use `script:`, which runs bash on Linux/macOS and cmd.exe on Windows; every\n# command below is written to behave the same in both shells.\nparameters:\n  - name: url\n    type: string\n    default: 'http://127.0.0.1:3000'\n  - name: failOn\n    type: string\n    default: serious\n    values: [minor, moderate, serious, critical, none]\n  - name: crawl\n    type: number\n    default: 1\n  - name: outDir\n    type: string\n    default: a11y\n  - name: nodeVersion\n    type: string\n    default: '22.x'\n  - name: installCommand\n    type: string\n    default: 'npm ci'\n  - name: installBrowsers\n    type: boolean\n    default: true\n  - name: artifactName\n    type: string\n    default: a11ygate\n\nsteps:\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/use-node-v1\n  # The version is always passed explicitly; the task's own default (10.x) is never used.\n  - task: UseNode@1\n    displayName: 'A11yGate: use Node.js'\n    inputs:\n      versionSource: spec\n      version: '${{ parameters.nodeVersion }}'\n      checkLatest: false\n\n  - script: ${{ parameters.installCommand }}\n    displayName: 'A11yGate: install dependencies'\n\n  - ${{ if eq(parameters.installBrowsers, true) }}:\n      - script: npx --no-install playwright install --with-deps chromium\n        displayName: 'A11yGate: install Chromium'\n\n  # Exit 1 = findings at or above failOn; exit 2 = setup/scan error. Either fails this step and the job.\n  - script: npx --no-install a11ygate scan \"${{ parameters.url }}\" --crawl ${{ parameters.crawl }} --fail-on ${{ parameters.failOn }} --format junit,sarif --out-dir ${{ parameters.outDir }}\n    name: a11ygateScan\n    displayName: 'A11yGate: scan (fail-on ${{ parameters.failOn }})'\n\n  - script: npx --no-install a11ygate evidence pack --from ${{ parameters.outDir }} --out ${{ parameters.outDir }}/a11ygate-evidence.zip --commit $(Build.SourceVersion) --if-licensed\n    name: a11ygateEvidence\n    displayName: 'A11yGate: evidence pack'\n    condition: succeededOrFailed()\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-test-results-v2\n  - task: PublishTestResults@2\n    displayName: 'A11yGate: publish JUnit results'\n    condition: succeededOrFailed()\n    inputs:\n      testResultsFormat: JUnit\n      testResultsFiles: '${{ parameters.outDir }}/a11ygate-scan.junit.xml'\n      searchFolder: '$(System.DefaultWorkingDirectory)'\n      testRunTitle: A11yGate\n      failTaskOnFailedTests: false\n\n  # https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-build-artifacts-v1\n  # HTML/Markdown/JSON reports, engine evidence, SARIF and the evidence pack zip.\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish reports and evidence pack'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}'\n      ArtifactName: '${{ parameters.artifactName }}'\n      publishLocation: Container\n\n  # The SARIF SAST Scans Tab extension (sariftools.scans) reads *.sarif from an artifact named CodeAnalysisLogs.\n  # https://marketplace.visualstudio.com/items?itemName=sariftools.scans\n  - task: PublishBuildArtifacts@1\n    displayName: 'A11yGate: publish SARIF (CodeAnalysisLogs)'\n    condition: succeededOrFailed()\n    inputs:\n      PathtoPublish: '${{ parameters.outDir }}/a11ygate-scan.sarif'\n      ArtifactName: CodeAnalysisLogs\n      publishLocation: Container\n";
 
 // integrations/gitlab/a11ygate.gitlab-ci.yml
 var a11ygate_gitlab_ci_default = `# Include this file from a reviewed copy in your own repository.
@@ -9943,11 +9950,11 @@ function evaluateCriteria(config2, latest, criteriaPath) {
   const coverage = measuredCount >= requiredPages.min && !missingRoutes.length ? unverifiedFlows.length ? null : true : hasPageEvidence ? false : null;
   const coverageDetail = `${pages.size} distinct completed pages and ${flows.size} completed interaction states; target ${requiredPages.min}.` + (missingRoutes.length ? ` Paths absent from completed scans: ${missingRoutes.join(", ")}.` : "") + (unverifiedFlows.length ? ` Named flows without a recorded match: ${unverifiedFlows.join(", ")}.` : "");
   const rows = [];
-  const add = (label, selected, result, detail, path24) => rows.push({
+  const add = (label, selected, result, detail, path25) => rows.push({
     label,
     result: selected ? result : null,
     detail: selected ? detail : "Target was not selected at kickoff.",
-    path: selected ? path24 : criteriaPath
+    path: selected ? path25 : criteriaPath
   });
   const fullGate = gate && matchesWindow(gate, pilot.startDate);
   add(
@@ -10575,8 +10582,8 @@ var SYSTEM_PROMPT = [
   "For color-contrast change only colour values, and only when the snippet contains them.",
   '"rationale" is one short plain-text sentence.'
 ].join("\n");
-function fileKind(path24) {
-  const match = /\.([a-z0-9]+)$/i.exec(path24);
+function fileKind(path25) {
+  const match = /\.([a-z0-9]+)$/i.exec(path25);
   return match ? match[1].toLowerCase() : "unknown";
 }
 function buildPrompt(request) {
@@ -10887,8 +10894,8 @@ function addAttribute(lines, name, value) {
   }
   return null;
 }
-function reviewComment(path24, indent, text) {
-  return /\.(jsx|tsx)$/i.test(path24) ? `${indent}{/* ${text} */}` : `${indent}<!-- ${text} -->`;
+function reviewComment(path25, indent, text) {
+  return /\.(jsx|tsx)$/i.test(path25) ? `${indent}{/* ${text} */}` : `${indent}<!-- ${text} -->`;
 }
 function stubDraft(request) {
   const base = {
@@ -12082,9 +12089,467 @@ ${debugDetail(error)}`);
   }
 }
 
+// packages/cli/src/license.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { chmod, mkdir as mkdir11, readFile as readFile11, rename as fsRename2, unlink as unlink3 } from "node:fs/promises";
+import os2 from "node:os";
+import path23 from "node:path";
+
+// config/pricing-tiers.json
+var pricing_tiers_default = {
+  _comment: "A11Y-R99 paid tiers. The Gumroad product ids and checkout URLs below are the real products. License enforcement stays OFF (every command free, behaviour unchanged) until the owner sets enforcementEnabled to true. Flip it ONLY after enabling 'Generate a unique license key per sale' on BOTH Gumroad products and verifying one real key with `a11ygate license activate <key>`, then run `npm run cli:build`. There is no environment variable that bypasses enforcement. See docs/licensing.md.",
+  currency: "USD",
+  enforcementEnabled: false,
+  tiers: [
+    {
+      id: "report",
+      name: "Full report",
+      priceUsd: 19,
+      billing: "one-time",
+      gumroadProductId: "L6clEPfSDNShq_aniVUD-w==",
+      checkoutUrl: "https://eliranbardavid.gumroad.com/l/fxxzo",
+      unlocks: ["a11ygate report pdf", "a11ygate evidence pack"]
+    },
+    {
+      id: "pro",
+      name: "Pro",
+      priceUsd: 9,
+      billing: "monthly",
+      gumroadProductId: "njEC1JGbe5gAo8tW52tilA==",
+      checkoutUrl: "https://eliranbardavid.gumroad.com/l/sgxicw",
+      unlocks: ["everything in Full report", "a11ygate ci --projects", "a11ygate trend"]
+    }
+  ]
+};
+
+// packages/cli/src/license-config.ts
+var TIERS_CONFIG = pricing_tiers_default;
+var GUMROAD_VERIFY_URL = "https://api.gumroad.com/v2/licenses/verify";
+var LICENSE_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
+var LICENSE_OFFLINE_GRACE_DAYS = 7;
+var LICENSE_OFFLINE_GRACE_MS = LICENSE_OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1e3;
+var LICENSE_RETRY_BACKOFF_MS = LICENSE_CACHE_TTL_MS;
+var LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
+var LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1e3;
+var LICENSE_VERIFY_TIMEOUT_MS = 5e3;
+var PLACEHOLDER4 = /REPLACE/i;
+function isPlaceholder(value) {
+  return value.trim() === "" || PLACEHOLDER4.test(value);
+}
+function isConfigured(config2 = TIERS_CONFIG) {
+  return config2.tiers.length > 0 && config2.tiers.every((tier) => !isPlaceholder(tier.gumroadProductId) && !isPlaceholder(tier.checkoutUrl));
+}
+function isEnforced(config2 = TIERS_CONFIG) {
+  return isConfigured(config2) && config2.enforcementEnabled === true;
+}
+function tierById(id, config2 = TIERS_CONFIG) {
+  const tier = config2.tiers.find((t) => t.id === id);
+  if (!tier) throw new Error(`Missing tier "${id}" in config/pricing-tiers.json.`);
+  return tier;
+}
+function formatTierPrice(tier) {
+  return tier.billing === "monthly" ? `$${tier.priceUsd}/month` : `$${tier.priceUsd} one-time`;
+}
+
+// packages/cli/src/license.ts
+function maskKey(key) {
+  const trimmed = key.trim();
+  return trimmed.length <= 8 ? "****" : `****${trimmed.slice(-4)}`;
+}
+function licenseCacheFile(deps = {}) {
+  const env = deps.env ?? process.env;
+  const platform = deps.platform ?? process.platform;
+  const base = env.XDG_CONFIG_HOME || platform === "win32" && env.APPDATA || path23.join(env.HOME || env.USERPROFILE || os2.homedir(), ".config");
+  return path23.join(base, "a11ygate", "license.json");
+}
+function isCache(value) {
+  const v = value;
+  return !!v && typeof v === "object" && v.schemaVersion === 1 && typeof v.key === "string" && v.key !== "" && (v.tier === "report" || v.tier === "pro") && typeof v.productId === "string" && typeof v.valid === "boolean" && typeof v.verifiedAt === "string" && !Number.isNaN(Date.parse(v.verifiedAt)) && !!v.subscription && typeof v.subscription === "object" && (v.lastAttemptAt === void 0 || typeof v.lastAttemptAt === "string");
+}
+async function readLicenseCacheRaw(deps) {
+  let raw2;
+  try {
+    raw2 = await readFile11(licenseCacheFile(deps), "utf8");
+  } catch {
+    return { raw: void 0, cache: void 0 };
+  }
+  try {
+    const parsed = JSON.parse(raw2);
+    return { raw: raw2, cache: isCache(parsed) ? parsed : void 0 };
+  } catch {
+    return { raw: raw2, cache: void 0 };
+  }
+}
+async function readLicenseCache(deps = {}) {
+  return (await readLicenseCacheRaw(deps)).cache;
+}
+var LicenseCacheChanged = class extends Error {
+};
+async function readRawOrUndefined(file) {
+  try {
+    return await readFile11(file, "utf8");
+  } catch {
+    return void 0;
+  }
+}
+async function writeLicenseCacheIfUnchanged(cache, expectedRaw, deps = {}, stillCurrent) {
+  const file = licenseCacheFile(deps);
+  await mkdir11(path23.dirname(file), { recursive: true, mode: 448 });
+  try {
+    await writeFileAtomic(file, `${JSON.stringify(cache, null, 2)}
+`, {
+      mode: 384,
+      rename: async (from, to) => {
+        await deps.beforeCacheRename?.();
+        if (await readRawOrUndefined(to) !== expectedRaw || stillCurrent && !await stillCurrent()) throw new LicenseCacheChanged();
+        await fsRename2(from, to);
+      }
+    });
+  } catch (error) {
+    if (error instanceof LicenseCacheChanged) return false;
+    throw error;
+  }
+  await chmod(file, 384).catch(() => {
+  });
+  return true;
+}
+function licenseDeactivationMarkerFile(deps = {}) {
+  return path23.join(path23.dirname(licenseCacheFile(deps)), "license.deactivated");
+}
+async function readDeactivationMarker(deps) {
+  try {
+    return await readFile11(licenseDeactivationMarkerFile(deps), "utf8");
+  } catch {
+    return void 0;
+  }
+}
+async function removeLicenseCache(deps = {}) {
+  const file = licenseCacheFile(deps);
+  await mkdir11(path23.dirname(file), { recursive: true, mode: 448 });
+  const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
+  await writeFileAtomic(licenseDeactivationMarkerFile(deps), `${JSON.stringify({ deactivatedAt: now.toISOString(), nonce: randomUUID2() })}
+`, { mode: 384 });
+  try {
+    await unlink3(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function subscriptionOf(purchase) {
+  return {
+    cancelledAt: purchase?.subscription_cancelled_at ?? null,
+    failedAt: purchase?.subscription_failed_at ?? null,
+    endedAt: purchase?.subscription_ended_at ?? null
+  };
+}
+function subscriptionActive(sub, now) {
+  if (sub.failedAt) return false;
+  if (sub.endedAt) {
+    const ended = Date.parse(sub.endedAt);
+    return !Number.isNaN(ended) && now.getTime() < ended;
+  }
+  if (sub.cancelledAt) {
+    const cancelled = Date.parse(sub.cancelledAt);
+    return !Number.isNaN(cancelled) && now.getTime() < cancelled + LICENSE_PRO_CANCEL_GRACE_MS;
+  }
+  return true;
+}
+var UNKNOWN_KEY = "this license key does not exist for this product";
+var UNREADABLE = "the license server sent an unreadable answer";
+function isObject2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+async function verifyProduct(key, productId, deps) {
+  const doFetch = deps.fetch ?? globalThis.fetch;
+  let response;
+  try {
+    response = await doFetch(GUMROAD_VERIFY_URL, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ product_id: productId, license_key: key, increment_uses_count: "false" }).toString(),
+      signal: AbortSignal.timeout(LICENSE_VERIFY_TIMEOUT_MS)
+    });
+  } catch (error) {
+    const name = error?.name;
+    return { status: "unavailable", reason: name === "TimeoutError" || name === "AbortError" ? "the license server did not answer in time" : "the license server could not be reached" };
+  }
+  if (response.status >= 500 || response.status === 408 || response.status === 429) return { status: "unavailable", reason: `the license server answered HTTP ${response.status}` };
+  if (!response.ok) return { status: "invalid", reason: UNKNOWN_KEY, definitive: false };
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    return { status: "unavailable", reason: UNREADABLE };
+  }
+  if (!isObject2(body)) return { status: "unavailable", reason: UNREADABLE };
+  if (body.success === false) return { status: "invalid", reason: UNKNOWN_KEY, definitive: false };
+  if (body.success !== true || !isObject2(body.purchase)) return { status: "unavailable", reason: UNREADABLE };
+  const purchase = body.purchase;
+  if (purchase.refunded === true) return { status: "invalid", reason: "this purchase was refunded", definitive: true };
+  if (purchase.chargebacked === true) return { status: "invalid", reason: "this purchase was charged back", definitive: true };
+  return { status: "ok", purchase };
+}
+async function verifyLicense(key, deps = {}) {
+  const config2 = deps.config ?? TIERS_CONFIG;
+  let unavailable;
+  let definitive;
+  for (const id of ["report", "pro"]) {
+    const tier = config2.tiers.find((t) => t.id === id);
+    if (!tier) continue;
+    const result = await verifyProduct(key.trim(), tier.gumroadProductId, deps);
+    if (result.status === "ok") return { kind: "ok", tier: id, productId: tier.gumroadProductId, subscription: subscriptionOf(result.purchase) };
+    if (result.status === "unavailable") unavailable ??= result.reason;
+    else if (result.definitive || deps.knownProductId !== void 0 && tier.gumroadProductId === deps.knownProductId) definitive ??= result.reason;
+  }
+  if (definitive) return { kind: "invalid", reason: definitive };
+  if (unavailable) return { kind: "unavailable", reason: unavailable };
+  return { kind: "invalid", reason: UNKNOWN_KEY };
+}
+function cacheFromVerify(key, result, now) {
+  return { schemaVersion: 1, key: key.trim(), productId: result.productId, tier: result.tier, verifiedAt: now.toISOString(), valid: true, subscription: result.subscription };
+}
+function invalidatedCache(cache, reason, now) {
+  const { lastAttemptAt: _dropped, ...rest } = cache;
+  void _dropped;
+  return { ...rest, valid: false, invalidReason: reason, verifiedAt: now.toISOString() };
+}
+function effectiveTier(cache, now) {
+  if (!cache.valid) return void 0;
+  if (cache.tier === "pro") return subscriptionActive(cache.subscription, now) ? "pro" : void 0;
+  return "report";
+}
+async function resolveLicense(deps = {}) {
+  const env = deps.env ?? process.env;
+  const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
+  const { raw: startRaw, cache: stored } = await readLicenseCacheRaw(deps);
+  const envKey = env.A11YGATE_LICENSE_KEY?.trim();
+  const key = envKey || stored?.key;
+  if (!key) return { kind: "none" };
+  const source = envKey ? "env" : "stored";
+  const cache = stored && stored.key === key ? stored : void 0;
+  const age = cache ? now.getTime() - Date.parse(cache.verifiedAt) : Infinity;
+  const judgeFor = (licenseKey, src, record, offline) => {
+    const tier = effectiveTier(record, now);
+    if (tier) return { kind: "entitled", tier, key: licenseKey, source: src, ...offline ? { offline } : {} };
+    return { kind: "not-entitled", key: licenseKey, source: src, reason: record.valid ? "the Pro subscription is cancelled, failed or ended" : record.invalidReason ?? "the license is not valid" };
+  };
+  const judge = (record, offline) => judgeFor(key, source, record, offline);
+  const staleReason = (reason) => `${reason} and the last successful check is older than ${LICENSE_OFFLINE_GRACE_DAYS} days`;
+  const writeIfUnchanged = async (record) => {
+    if (await writeLicenseCacheIfUnchanged(record, startRaw, deps).catch(() => true)) return void 0;
+    const current = await readLicenseCacheRaw(deps);
+    const onDisk = current.cache;
+    if (!onDisk || envKey && onDisk.key !== envKey) {
+      return envKey ? "gone" : { kind: "none" };
+    }
+    const diskAge = now.getTime() - Date.parse(onDisk.verifiedAt);
+    if (!onDisk.valid) return judgeFor(onDisk.key, source, onDisk);
+    if (diskAge >= 0 && diskAge < LICENSE_CACHE_TTL_MS) return judgeFor(onDisk.key, source, onDisk);
+    if (diskAge >= 0 && diskAge < LICENSE_OFFLINE_GRACE_MS) return judgeFor(onDisk.key, source, onDisk, true);
+    return { kind: "not-entitled", key: onDisk.key, source, reason: staleReason("the stored license changed during the check") };
+  };
+  if (cache && age >= 0 && age < LICENSE_CACHE_TTL_MS) return judge(cache);
+  const inGrace = !!cache && age >= 0 && age < LICENSE_OFFLINE_GRACE_MS;
+  const lastAttempt = cache?.lastAttemptAt ? Date.parse(cache.lastAttemptAt) : NaN;
+  const sinceAttempt = now.getTime() - lastAttempt;
+  if (cache && sinceAttempt >= 0 && sinceAttempt < LICENSE_RETRY_BACKOFF_MS) {
+    if (inGrace) return judge(cache, true);
+    return { kind: "not-entitled", key, source, reason: staleReason(`the license server was unavailable at the last check (${cache.lastAttemptAt}; the next check is at most once per 24 hours, or run a11ygate license activate <key>)`) };
+  }
+  const result = await verifyLicense(key, { ...deps, knownProductId: cache?.productId });
+  if (result.kind === "ok") {
+    const record = cacheFromVerify(key, result, now);
+    if (source === "stored" || cache) {
+      const changed = await writeIfUnchanged(record);
+      if (changed && changed !== "gone") return changed;
+    }
+    return judge(record);
+  }
+  if (result.kind === "invalid") {
+    const notEntitled = { kind: "not-entitled", key, source, reason: result.reason };
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const current = await readLicenseCacheRaw(deps);
+      const onDisk = current.cache;
+      if (!onDisk) return envKey || current.raw === startRaw ? notEntitled : { kind: "none" };
+      if (onDisk.key !== key) {
+        if (envKey) return notEntitled;
+        const changed = await writeIfUnchanged(invalidatedCache(onDisk, result.reason, now));
+        return changed && changed !== "gone" ? changed : notEntitled;
+      }
+      if (!onDisk.valid && current.raw !== startRaw) return judge(onDisk);
+      if (await writeLicenseCacheIfUnchanged(invalidatedCache(onDisk, result.reason, now), current.raw, deps).catch(() => true)) return notEntitled;
+    }
+    return notEntitled;
+  }
+  if (cache) {
+    const changed = await writeIfUnchanged({ ...cache, lastAttemptAt: now.toISOString() });
+    if (changed === "gone") {
+      return { kind: "not-entitled", key, source, reason: `${result.reason} and this key has no verified record on this machine any more (the license file changed during the check)` };
+    }
+    if (changed) return changed;
+  }
+  if (cache && inGrace) return judge(cache, true);
+  return {
+    kind: "not-entitled",
+    key,
+    source,
+    reason: cache ? staleReason(result.reason) : `${result.reason} and this key has never been verified on this machine`
+  };
+}
+var LICENSE_HELP = `Usage:
+  a11ygate license activate <key>   Verify a license key with Gumroad and store it on this machine
+  a11ygate license status           Show the stored or A11YGATE_LICENSE_KEY license (offline)
+  a11ygate license deactivate       Remove the stored license from this machine
+
+The CLI and web checker are free. A license unlocks the paid tiers listed in docs/licensing.md.
+A11YGATE_LICENSE_KEY (for CI secrets) wins over the stored key. Keys are never printed in full.
+The stored file is <config dir>/a11ygate/license.json (XDG_CONFIG_HOME, APPDATA or ~/.config), mode 0600.
+${AUTOMATED_TESTING_DISCLAIMER}
+`;
+var LICENSE_UNKNOWN_COMMAND = "Unknown license command. Use: a11ygate license activate <key> | status | deactivate\nTo activate a key, run: a11ygate license activate <key>\n";
+function tierName(id, config2) {
+  return config2.tiers.find((t) => t.id === id)?.name ?? id;
+}
+async function runLicense(argv2, io = {}) {
+  const stdout = io.stdout ?? ((chunk) => process.stdout.write(chunk));
+  const stderr = io.stderr ?? ((chunk) => process.stderr.write(chunk));
+  const config2 = io.config ?? TIERS_CONFIG;
+  const now = (io.now ?? (() => /* @__PURE__ */ new Date()))();
+  const env = io.env ?? process.env;
+  const end = (out, code3) => {
+    out(`${AUTOMATED_TESTING_DISCLAIMER}
+`);
+    return code3;
+  };
+  if (argv2.length === 0 || argv2.includes("--help") || argv2.includes("-h")) {
+    (argv2.length === 0 ? stderr : stdout)(LICENSE_HELP);
+    return argv2.length === 0 ? 2 : 0;
+  }
+  const [command, ...rest] = argv2;
+  if (command === "activate") {
+    const key = rest[0]?.trim();
+    if (!key || rest.length > 1) {
+      stderr("Usage: a11ygate license activate <key>\n");
+      return end(stderr, 2);
+    }
+    if (!isConfigured(config2)) {
+      stdout("Paid tiers are not configured in this build, so every command is free. Nothing was stored.\n");
+      return end(stdout, 0);
+    }
+    const { raw: startRaw, cache: known } = await readLicenseCacheRaw(io);
+    const startMarker = await readDeactivationMarker(io);
+    const result = await verifyLicense(key, { ...io, knownProductId: known && known.key === key ? known.productId : void 0 });
+    const changedDuringActivation = async () => (await readLicenseCacheRaw(io)).raw !== startRaw || await readDeactivationMarker(io) !== startMarker;
+    const LICENSE_FILE_CHANGED = "The license file changed during activation (another a11ygate license command ran). Nothing was stored. Re-run a11ygate license activate <key>.\n";
+    if (result.kind === "ok") {
+      const record = cacheFromVerify(key, result, now);
+      if (await changedDuringActivation() || !await writeLicenseCacheIfUnchanged(record, startRaw, io, async () => await readDeactivationMarker(io) === startMarker)) {
+        stderr(LICENSE_FILE_CHANGED);
+        return end(stderr, 2);
+      }
+      const active = effectiveTier(record, now);
+      stdout(`Activated ${tierName(result.tier, config2)} license ${maskKey(key)}.
+`);
+      if (!active) stdout("The Pro subscription is cancelled, failed or ended, so Pro commands stay locked.\n");
+      stdout(`Stored in ${licenseCacheFile(io)}.
+`);
+      return end(stdout, 0);
+    }
+    if (result.kind === "invalid") {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const current = await readLicenseCacheRaw(io);
+        const stored = current.cache;
+        if (!stored || stored.key !== key || !stored.valid) break;
+        if (await writeLicenseCacheIfUnchanged(invalidatedCache(stored, result.reason, now), current.raw, io)) break;
+      }
+    }
+    stderr(result.kind === "invalid" ? `License ${maskKey(key)} was not activated: ${result.reason}.
+` : `License ${maskKey(key)} was not activated: ${result.reason}. Try again later.
+`);
+    return end(stderr, 2);
+  }
+  if (command === "status") {
+    const stored = await readLicenseCache(io);
+    const envKey = env.A11YGATE_LICENSE_KEY?.trim();
+    stdout(`Enforcement: ${isEnforced(config2) ? "on" : isConfigured(config2) ? "off (enforcementEnabled is false in config/pricing-tiers.json; every command is free)" : "off (paid tiers not configured; every command is free)"}
+`);
+    if (!envKey && !stored) {
+      stdout("License: none. Run a11ygate license activate <key>.\n");
+      return end(stdout, 0);
+    }
+    const key = envKey || stored?.key;
+    stdout(`License: ${maskKey(key)} (${envKey ? "A11YGATE_LICENSE_KEY" : "stored"})
+`);
+    const record = stored && stored.key === key ? stored : void 0;
+    if (!record) {
+      stdout("Not verified on this machine yet; the next paid command verifies it.\n");
+      return end(stdout, 0);
+    }
+    const tier = effectiveTier(record, now);
+    stdout(`Tier: ${tierName(record.tier, config2)}${tier ? "" : " (not active)"}
+`);
+    if (!record.valid && record.invalidReason) stdout(`Reason: ${record.invalidReason}
+`);
+    if (record.tier === "pro") stdout(`Subscription: ${subscriptionActive(record.subscription, now) ? "active" : "cancelled, failed or ended"}
+`);
+    stdout(`Last verified: ${record.verifiedAt}
+`);
+    if (record.lastAttemptAt) stdout(`Last failed check: ${record.lastAttemptAt} (license server unavailable)
+`);
+    return end(stdout, 0);
+  }
+  if (command === "deactivate") {
+    const removed = await removeLicenseCache(io);
+    stdout(removed ? "Removed the stored license from this machine.\n" : "No stored license on this machine.\n");
+    if (env.A11YGATE_LICENSE_KEY?.trim()) stdout("A11YGATE_LICENSE_KEY is still set in this environment.\n");
+    return end(stdout, 0);
+  }
+  stderr(LICENSE_UNKNOWN_COMMAND);
+  return end(stderr, 2);
+}
+
+// packages/cli/src/entitlements.ts
+function gatedFeature(argv2) {
+  if (argv2.includes("--help") || argv2.includes("-h")) return void 0;
+  if (argv2[0] === "report" && argv2[1] === "pdf") return { feature: "a11ygate report pdf (full PDF report)", tier: "report" };
+  if (argv2[0] === "evidence" && argv2[1] === "pack") return { feature: "a11ygate evidence pack (evidence pack export)", tier: "report" };
+  if (argv2[0] === "ci" && argv2.some((arg) => arg === "--projects" || arg.startsWith("--projects="))) return { feature: "a11ygate ci --projects (multi-project CI runs)", tier: "pro" };
+  if (argv2[0] === "trend") return { feature: "a11ygate trend (history across evidence packs)", tier: "pro" };
+  return void 0;
+}
+function satisfies(have, need) {
+  return need === "report" ? have === "report" || have === "pro" : have === "pro";
+}
+async function checkEntitlement(argv2, deps = {}) {
+  const gated = gatedFeature(argv2);
+  const config2 = deps.config ?? TIERS_CONFIG;
+  if (!gated || !isEnforced(config2)) return { allowed: true };
+  const license = await resolveLicense(deps);
+  if (license.kind === "entitled" && satisfies(license.tier, gated.tier)) return { allowed: true };
+  const tier = tierById(gated.tier, config2);
+  if (argv2[0] === "evidence" && argv2.includes("--if-licensed")) {
+    const note = `Skipped ${gated.feature} (--if-licensed): it needs the ${tier.name} tier (${formatTierPrice(tier)}). Buy: ${tier.checkoutUrl} then run: a11ygate license activate <key>  (or set A11YGATE_LICENSE_KEY in CI)`;
+    return { allowed: false, skip: true, message: `${note}
+${AUTOMATED_TESTING_DISCLAIMER}
+` };
+  }
+  const why = license.kind === "none" ? "No license is active on this machine." : license.kind === "not-entitled" ? `The license could not be used: ${license.reason}.` : `The active license is ${tierById(license.tier, config2).name}.`;
+  const message = [
+    `${gated.feature} needs the ${tier.name} tier (${formatTierPrice(tier)}${gated.tier === "report" ? "; Pro also includes it" : ""}).`,
+    why,
+    `Buy: ${tier.checkoutUrl}`,
+    "Then run: a11ygate license activate <key>  (or set A11YGATE_LICENSE_KEY in CI)",
+    "The free commands (gate, scan, baseline, review, report, export, doctor, init) keep working.",
+    AUTOMATED_TESTING_DISCLAIMER
+  ].join("\n");
+  return { allowed: false, message: `${message}
+` };
+}
+
 // packages/cli/src/run.ts
 function resolveInput(cwd, file) {
-  return path23.resolve(cwd, file);
+  return path24.resolve(cwd, file);
 }
 async function readDocuments(files, cwd) {
   const documents = [];
@@ -12097,7 +12562,7 @@ async function readDocuments(files, cwd) {
       if (info.size > MAX_AXE_JSON_BYTES) {
         return { ok: false, error: `${file}: ${axeJsonTooLargeMessage()}` };
       }
-      documents.push({ name: file, text: await readFile11(absolute, "utf8") });
+      documents.push({ name: file, text: await readFile12(absolute, "utf8") });
     } catch (error) {
       const code3 = error.code;
       if (code3 === "ENOENT") return { ok: false, error: `${file}: file not found.` };
@@ -12113,14 +12578,14 @@ function writeFailure(file, error) {
   return `${file}: could not write the file.`;
 }
 async function readVersion() {
-  const here = path23.dirname(fileURLToPath(import.meta.url));
+  const here = path24.dirname(fileURLToPath(import.meta.url));
   const candidates = [
-    path23.join(here, "..", "package.json"),
-    path23.join(here, "..", "..", "packages", "cli", "package.json")
+    path24.join(here, "..", "package.json"),
+    path24.join(here, "..", "..", "packages", "cli", "package.json")
   ];
   for (const candidate of candidates) {
     try {
-      const parsed = JSON.parse(await readFile11(candidate, "utf8"));
+      const parsed = JSON.parse(await readFile12(candidate, "utf8"));
       if (parsed.name === "@qe-atlas/a11ygate" && parsed.version) return parsed.version;
     } catch {
     }
@@ -12185,6 +12650,12 @@ async function run(argv2, io = {}) {
   const stderr = io.stderr ?? ((chunk) => process.stderr.write(chunk));
   const cwd = io.cwd ?? process.cwd();
   const now = io.now ?? (() => /* @__PURE__ */ new Date());
+  if (argv2[0] === "license") return runLicense(argv2.slice(1), { ...io.license, env: io.env, now: io.now, stdout, stderr });
+  const entitlement = await checkEntitlement(argv2, { ...io.license, env: io.env, now: io.now });
+  if (!entitlement.allowed) {
+    stderr(entitlement.message);
+    return entitlement.skip ? 0 : 2;
+  }
   if (argv2[0] === "init") return runInit(argv2.slice(1), io);
   if (argv2[0] === "doctor") return runDoctor(argv2.slice(1), io);
   if (argv2[0] === "config") return runConfig(argv2.slice(1), io);
@@ -12242,7 +12713,7 @@ ${debugDetail(error)}`);
       const absolute = resolveInput(cwd, file);
       const canonical2 = await realpath3(absolute).catch(async () => {
         if ((await lstat6(absolute).catch(() => null))?.isSymbolicLink()) throw new Error("Dangling symlinks are not safe output/input paths.");
-        return path23.join(await realpath3(path23.dirname(absolute)).catch(() => path23.dirname(absolute)), path23.basename(absolute));
+        return path24.join(await realpath3(path24.dirname(absolute)).catch(() => path24.dirname(absolute)), path24.basename(absolute));
       });
       const info = await stat7(absolute).catch(() => null);
       return { canonical: canonical2, inode: info ? `${info.dev}:${info.ino}` : null };
@@ -12250,9 +12721,9 @@ ${debugDetail(error)}`);
     const inputs = await Promise.all([...options.current, ...options.baseline, ...options.manualEvidence ? [options.manualEvidence] : []].map(identify));
     const baselineProtectedInputs = await Promise.all([...options.current, ...options.manualEvidence ? [options.manualEvidence] : []].map(identify));
     const outDirFiles = options.outDir ? [.../* @__PURE__ */ new Set([
-      path23.join(options.outDir, formatFileName("ci", "json")),
-      path23.join(options.outDir, formatFileName("ci", "md")),
-      ...options.formats.map((format) => path23.join(options.outDir, formatFileName("ci", format)))
+      path24.join(options.outDir, formatFileName("ci", "json")),
+      path24.join(options.outDir, formatFileName("ci", "md")),
+      ...options.formats.map((format) => path24.join(options.outDir, formatFileName("ci", format)))
     ])] : [];
     const outputs = [options.markdown, options.json === "-" ? void 0 : options.json, options.updateBaseline, options.updateBaseline ? options.updateBaseline + ".review.json" : void 0, ...outDirFiles].filter((x) => !!x);
     const seen = [];
@@ -12387,9 +12858,9 @@ ${debugDetail(error)}`);
     if (options.formats.includes("sarif")) files.set(formatFileName("ci", "sarif"), toSarif(formatReport));
     try {
       const dir = resolveInput(cwd, options.outDir);
-      await mkdir11(dir, { recursive: true });
+      await mkdir12(dir, { recursive: true });
       for (const [name, content] of files) {
-        await writeFile11(path23.join(dir, name), content, "utf8");
+        await writeFile11(path24.join(dir, name), content, "utf8");
       }
     } catch (error) {
       stderr(`${writeFailure(options.outDir, error)}

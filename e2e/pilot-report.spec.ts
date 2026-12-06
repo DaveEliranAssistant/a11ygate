@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import pricing from '../config/pricing.json';
 import { AUTOMATED_TESTING_DISCLAIMER } from '../lib/copy';
 import { pdfInfo, rejoinLigatures } from '../tests/pdf-info';
+import { seedProLicense } from '../tests/license-fixture';
 import { serveFixture } from './scan-server';
 
 const repoRoot = path.resolve(__dirname, '..');
@@ -25,7 +26,7 @@ test('pilot report compares three local scan packs and prints the results and dr
   const server = await serveFixture(fixture);
   const runCli = async (args: string[], exit = 0) => {
     const result = await run(process.execPath, [cli, ...args], {
-      cwd, env: { ...process.env, A11YGATE_CHECKOUT_URL: '' }, timeout: 25_000,
+      cwd, env: { ...process.env, ...seedProLicense(cwd), A11YGATE_CHECKOUT_URL: '' }, timeout: 25_000,
     }).then(
       ({ stderr }) => ({ code: 0, stderr }),
       (error: { code?: number; stderr?: string; message: string }) => ({ code: error.code, stderr: error.stderr || error.message }),

@@ -61,7 +61,7 @@ The consuming project's lockfile must provide the A11yGate CLI from a revision c
 | Install | `installCommand` | |
 | Chromium | `npx --no-install playwright install --with-deps chromium` | [Playwright CI docs](https://playwright.dev/docs/ci) |
 | Scan | `npx --no-install a11ygate scan "<url>" --crawl <n> --fail-on <policy> --format junit,sarif --out-dir <outDir>` | |
-| Evidence pack | `npx --no-install a11ygate evidence pack --from <outDir> --out <outDir>/a11ygate-evidence.zip --commit $(Build.SourceVersion)` | |
+| Evidence pack | `npx --no-install a11ygate evidence pack --from <outDir> --out <outDir>/a11ygate-evidence.zip --commit $(Build.SourceVersion) --if-licensed` | `--if-licensed`: once paid-tier enforcement is on, a machine without a Full report or Pro license skips the pack with a short note and exit 0, so a clean free scan never fails the job ([licensing](../licensing.md)). With a license, or while enforcement is off, the pack runs as before. |
 | JUnit | `PublishTestResults@2` with `testResultsFormat: JUnit`, `testResultsFiles: <outDir>/a11ygate-scan.junit.xml` | [Publish Test Results v2](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-test-results-v2) |
 | Reports + evidence | `PublishBuildArtifacts@1` with `PathtoPublish: <outDir>`, `ArtifactName: <artifactName>`, `publishLocation: Container` | [Publish Build Artifacts v1](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/publish-build-artifacts-v1) |
 | SARIF | `PublishBuildArtifacts@1` with `PathtoPublish: <outDir>/a11ygate-scan.sarif`, `ArtifactName: CodeAnalysisLogs` | [SARIF SAST Scans Tab](https://marketplace.visualstudio.com/items?itemName=sariftools.scans) |

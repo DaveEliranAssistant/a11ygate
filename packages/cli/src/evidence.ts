@@ -17,7 +17,7 @@ export type EvidenceIo = {
   env?: EnvLike;
 };
 
-export type EvidenceOptions = { help: boolean; from?: string; out?: string; commit?: string };
+export type EvidenceOptions = { help: boolean; from?: string; out?: string; commit?: string; ifLicensed?: boolean };
 
 const ENGINE_FILE = /^(axe|htmlcs|ibm|lighthouse)\.json$/;
 const SCREENSHOT_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(png|jpe?g|webp)$/i;
@@ -28,7 +28,7 @@ export function evidenceHelpText(): string {
   return `a11ygate evidence pack — bundle one scan's outputs into a single zip
 
 Usage:
-  a11ygate evidence pack --from <scan-out-dir> [--out <file.zip>] [--commit <sha>]
+  a11ygate evidence pack --from <scan-out-dir> [--out <file.zip>] [--commit <sha>] [--if-licensed]
 
 Options:
   --from <dir>     The --out-dir of an a11ygate scan (must contain a11ygate-scan.json).
@@ -37,6 +37,8 @@ Options:
                    if neither is available the manifest records it as unavailable.
                    Inside a git work tree the commit time (git log -1 --format=%cI) and,
                    for the checked-out HEAD, the branch are recorded too.
+  --if-licensed    For CI templates: when paid-tier enforcement is on and this machine has no
+                   license for the evidence pack, print a short note and exit 0 instead of 2.
 
 The pack contains report.md and report.html (scope, what automated testing cannot cover,
 disclaimer), scan/ (JSON, Markdown, HTML, SARIF, JUnit), engines/<id>.json and screenshots/
@@ -57,6 +59,7 @@ export function parseEvidenceArgs(argv: readonly string[]): { ok: true; options:
     const token = argv[index] ?? '';
     const eq = token.indexOf('=');
     const name = eq === -1 ? token : token.slice(0, eq);
+    if (token === '--if-licensed') { options.ifLicensed = true; continue; }
     if (name !== '--from' && name !== '--out' && name !== '--commit') {
       return { ok: false, error: token.startsWith('-') ? `Unknown evidence option ${token}.` : `Unexpected argument ${token}.` };
     }
