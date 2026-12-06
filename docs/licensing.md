@@ -76,6 +76,18 @@ The cache file is `$XDG_CONFIG_HOME/a11ygate/license.json`, `%APPDATA%\a11ygate\
 
 Constants live in `packages/cli/src/license-config.ts`; the gate is `packages/cli/src/entitlements.ts`, the only place that decides whether a command is paid.
 
+Concurrent license commands: `resolveLicense` and `license activate` both write only if the cache file still
+holds what they read at the start. If the file changed meanwhile, `resolveLicense` judges the current on-disk
+record for the same key (env or stored key alike; a newer revocation wins over offline grace), and an env key
+whose record disappeared gets no offline grace (only a fresh successful verify entitles it). `license activate`
+stores nothing, prints "The license file changed during activation ... Re-run a11ygate license activate <key>."
+and exits 2.
+
+Tests and `npm run samples`: every CLI they spawn gets a freshly verified fake Pro record (verifiedAt = the
+step's clock) in a private config dir, so no verify call is needed when enforcement is on, and preloads
+`scripts/no-external-network.mjs`, which exits 97 with `A11YGATE_EXTERNAL_NETWORK_BLOCKED` instead of sending
+any non-localhost fetch (for example to Gumroad).
+
 ## When a command is locked
 
 The command exits 2 and prints what is locked, the tier and price, the buy URL from the config, `a11ygate license activate <key>`, and the standard disclaimer.
