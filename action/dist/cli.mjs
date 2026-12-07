@@ -12125,6 +12125,7 @@ ${debugDetail(error)}`);
 
 // packages/cli/src/license.ts
 import { createHash as createHash7, randomUUID as randomUUID2 } from "node:crypto";
+import { promises as fsCore } from "node:fs";
 import { chmod, mkdir as mkdir11, open, readFile as readFile11, rename as fsRename2, unlink as unlink3 } from "node:fs/promises";
 import os2 from "node:os";
 import path23 from "node:path";
@@ -12262,26 +12263,39 @@ function lockToken() {
   return `${process.pid} ${(/* @__PURE__ */ new Date()).toISOString()} ${randomUUID2()} ${os2.hostname()}
 `;
 }
-async function createExclusive(file, token) {
+var LicenseLockUnsupported = class extends Error {
+};
+var LINK_UNSUPPORTED = /* @__PURE__ */ new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+async function publishExclusive(file, token, deps) {
+  const tmp = `${file}.tmp.${randomUUID2()}`;
   try {
-    const handle = await open(file, "wx", 384);
+    const handle = await open(tmp, "wx", 384);
     try {
       await handle.writeFile(token, "utf8");
     } finally {
       await handle.close();
     }
-    return true;
-  } catch (error) {
-    if (error?.code !== "EEXIST") throw error;
-    return false;
+    try {
+      await fsCore.link(tmp, file);
+    } catch (error) {
+      const code3 = error?.code;
+      if (code3 === "EEXIST") return false;
+      if (code3 && LINK_UNSUPPORTED.has(code3)) throw new LicenseLockUnsupported(`hard links are not supported for ${file}`);
+      throw error;
+    }
+  } finally {
+    await unlink3(tmp).catch(() => {
+    });
   }
+  await deps.afterLockFilePublished?.(file, token);
+  return true;
 }
-async function recoverStaleLock(file, stale, depth = 0) {
+async function recoverStaleLock(file, stale, deps, depth = 0) {
   const claim = licenseLockRecoveryFile(file, stale.content);
   const token = lockToken();
-  if (!await createExclusive(claim, token)) {
+  if (!await publishExclusive(claim, token, deps)) {
     const staleClaim = await judgeStaleLock(claim);
-    return staleClaim !== void 0 && depth < LICENSE_LOCK_RECOVERY_DEPTH && recoverStaleLock(claim, staleClaim, depth + 1);
+    return staleClaim !== void 0 && depth < LICENSE_LOCK_RECOVERY_DEPTH && recoverStaleLock(claim, staleClaim, deps, depth + 1);
   }
   try {
     const again = await judgeStaleLock(file);
@@ -12299,15 +12313,20 @@ async function withLicenseLock(deps, fn) {
   await mkdir11(path23.dirname(lock), { recursive: true, mode: 448 });
   const token = lockToken();
   const deadline = Date.now() + (deps.lockWaitMs ?? LICENSE_LOCK_WAIT_MS);
-  for (; ; ) {
-    if (await createExclusive(lock, token)) break;
-    const stale = await judgeStaleLock(lock);
-    if (stale) {
-      await deps.afterStaleLockJudged?.(stale.content);
-      if (await recoverStaleLock(lock, stale) && Date.now() < deadline) continue;
+  try {
+    for (; ; ) {
+      if (await publishExclusive(lock, token, deps)) break;
+      const stale = await judgeStaleLock(lock);
+      if (stale) {
+        await deps.afterStaleLockJudged?.(stale.content);
+        if (await recoverStaleLock(lock, stale, deps) && Date.now() < deadline) continue;
+      }
+      if (Date.now() >= deadline) return { locked: false };
+      await sleep(5 + Math.floor(Math.random() * 20));
     }
-    if (Date.now() >= deadline) return { locked: false };
-    await sleep(5 + Math.floor(Math.random() * 20));
+  } catch (error) {
+    if (error instanceof LicenseLockUnsupported) return { locked: false };
+    throw error;
   }
   const stillHeld = async () => await readRawOrUndefined(lock) === token;
   try {

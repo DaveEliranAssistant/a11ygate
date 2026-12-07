@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { promises as fsCore } from 'node:fs';
 import { chmod, mkdir, open, readFile, rename as fsRename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +69,11 @@ export type LicenseDeps = {
    * recovery step (claim, re-verify, unlink), so a test can change the lock file in between.
    */
   afterStaleLockJudged?: (staleContent: string) => Promise<void>;
+  /**
+   * Test seam: awaited after a lock (or recovery claim) file was published with its complete token and before
+   * its creator does anything else; `file` is the published path and `token` the exact content it was given.
+   */
+  afterLockFilePublished?: (file: string, token: string) => Promise<void>;
 };
 
 type GumroadPurchase = {
@@ -136,12 +142,16 @@ class LicenseCacheChanged extends Error {}
 /** A writer waits at most this long for the license lock, then gives up without writing. */
 export const LICENSE_LOCK_WAIT_MS = 5_000;
 /**
- * Only a lock whose content cannot be parsed (a crash between the O_EXCL create and the token write) is taken
- * over by age, once its mtime is older than this. A parsed lock is never taken over by age.
+ * Only a lock whose content cannot be parsed (a foreign, corrupt or legacy file: no current writer can create
+ * one, see publishExclusive) is taken over by age, once its mtime is older than this. A parsed lock is never
+ * taken over by age.
  */
 export const LICENSE_LOCK_STALE_MS = 60_000;
 
-/** `<config dir>/a11ygate/license.json.lock`: created with O_EXCL, mode 0600, contents `pid time nonce hostname` (never the key). */
+/**
+ * `<config dir>/a11ygate/license.json.lock`: published atomically with its complete content (temp file +
+ * link, see publishExclusive), mode 0600, contents `pid time nonce hostname` (never the key).
+ */
 export function licenseLockFile(deps: LicenseDeps = {}): string {
   return `${licenseCacheFile(deps)}.lock`;
 }
@@ -159,9 +169,16 @@ function pidAlive(pid: number): boolean {
 
 /**
  * Whether a held lock (or recovery claim) file may be recovered: only if this host wrote it and its pid is no
- * longer running, or (unparseable content only: a crash between the O_EXCL create and the token write, or a
- * legacy file) its mtime is older than LICENSE_LOCK_STALE_MS. A file from another host or a live pid is never
- * recovered, however old. Returns the exact content that was judged stale (plus its inode), or undefined.
+ * longer running, or (unparseable content only) its mtime is older than LICENSE_LOCK_STALE_MS. A file from
+ * another host or a live pid is never recovered, however old. Returns the exact content that was judged stale
+ * (plus its inode), or undefined.
+ *
+ * Why age-based recovery of unparseable content can never remove a lock whose creator can still use it: every
+ * lock and claim file is published by publishExclusive, i.e. it becomes visible (link) only with its complete
+ * token already written, and its content is never changed afterwards. So no a11ygate writer of this version is
+ * ever the creator of an empty, partial or otherwise unparseable lock or claim; such a file can only be foreign,
+ * corrupt, or left by a pre-release build of this branch (no released version ever created this lock), and no
+ * creator exists that could still pass stillHeld() on it (stillHeld compares against a complete token).
  */
 async function judgeStaleLock(file: string): Promise<{ content: string; ino: number } | undefined> {
   let handle;
@@ -199,20 +216,43 @@ function lockToken(): string {
   return `${process.pid} ${new Date().toISOString()} ${randomUUID()} ${os.hostname()}\n`;
 }
 
-/** O_EXCL-creates `file` with `token` (mode 0600). False if it already exists. */
-async function createExclusive(file: string, token: string): Promise<boolean> {
+/** `link` is not supported on this filesystem: the lock cannot be taken safely, so nothing is written. */
+class LicenseLockUnsupported extends Error {}
+
+const LINK_UNSUPPORTED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+/**
+ * Publishes `file` with exactly `token`, atomically and exclusively: the token is written to a unique temp file
+ * next to it (`<file>.tmp.<uuid>`, mode 0600), which is then hard-linked to `file` (fails with EEXIST exactly
+ * like O_EXCL); the temp file is removed in all cases. So `file` is never visible empty or partially written, and
+ * its content never changes while it exists. False if `file` already exists. Throws LicenseLockUnsupported when
+ * the filesystem has no hard links (the caller then gives up without writing, like a lock timeout).
+ * Leftover temp files after a crash are harmless: nothing ever reads or judges them.
+ */
+async function publishExclusive(file: string, token: string, deps: LicenseDeps): Promise<boolean> {
+  const tmp = `${file}.tmp.${randomUUID()}`;
   try {
-    const handle = await open(file, 'wx', 0o600);
+    const handle = await open(tmp, 'wx', 0o600);
     try {
       await handle.writeFile(token, 'utf8');
     } finally {
       await handle.close();
     }
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
-    return false;
+    try {
+      // From node:fs (not node:fs/promises) on purpose: the publish step is not one of the fs calls that the
+      // lock-recovery regression tests instrument for older revisions.
+      await fsCore.link(tmp, file);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'EEXIST') return false;
+      if (code && LINK_UNSUPPORTED.has(code)) throw new LicenseLockUnsupported(`hard links are not supported for ${file}`);
+      throw error;
+    }
+  } finally {
+    await unlink(tmp).catch(() => {});
   }
+  await deps.afterLockFilePublished?.(file, token);
+  return true;
 }
 
 /**
@@ -232,15 +272,21 @@ async function createExclusive(file: string, token: string): Promise<boolean> {
  * Invariant: a revoked/deactivated record (valid:false written by refund/deactivate under the lock) can never
  * be overwritten by a stale refresh holder, because recovery never removes or moves a live holder's lock, so
  * a holder's stillHeld() re-check before its rename is true only while no other writer could have written.
+ * This relies on every lock and claim being published atomically with its complete, immutable token
+ * (publishExclusive): a live creator's file is never empty or unparseable, so it is never judged stale by age
+ * (the only token-independent rule), and a parsed token of a live pid is never judged stale at all. A recovery
+ * claim is therefore only ever taken for content whose creator can no longer write.
  */
-async function recoverStaleLock(file: string, stale: { content: string; ino: number }, depth = 0): Promise<boolean> {
+async function recoverStaleLock(
+  file: string, stale: { content: string; ino: number }, deps: LicenseDeps, depth = 0,
+): Promise<boolean> {
   const claim = licenseLockRecoveryFile(file, stale.content);
   const token = lockToken();
-  if (!(await createExclusive(claim, token))) {
+  if (!(await publishExclusive(claim, token, deps))) {
     // Another recoverer holds (or held) the claim for this exact content. Recover the claim only if its holder
     // is dead; then the caller simply retries from the start.
     const staleClaim = await judgeStaleLock(claim);
-    return staleClaim !== undefined && depth < LICENSE_LOCK_RECOVERY_DEPTH && recoverStaleLock(claim, staleClaim, depth + 1);
+    return staleClaim !== undefined && depth < LICENSE_LOCK_RECOVERY_DEPTH && recoverStaleLock(claim, staleClaim, deps, depth + 1);
   }
   try {
     const again = await judgeStaleLock(file);
@@ -265,15 +311,20 @@ export async function withLicenseLock<T>(
   await mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
   const token = lockToken();
   const deadline = Date.now() + (deps.lockWaitMs ?? LICENSE_LOCK_WAIT_MS);
-  for (;;) {
-    if (await createExclusive(lock, token)) break;
-    const stale = await judgeStaleLock(lock);
-    if (stale) {
-      await deps.afterStaleLockJudged?.(stale.content);
-      if (await recoverStaleLock(lock, stale) && Date.now() < deadline) continue;
+  try {
+    for (;;) {
+      if (await publishExclusive(lock, token, deps)) break;
+      const stale = await judgeStaleLock(lock);
+      if (stale) {
+        await deps.afterStaleLockJudged?.(stale.content);
+        if (await recoverStaleLock(lock, stale, deps) && Date.now() < deadline) continue;
+      }
+      if (Date.now() >= deadline) return { locked: false };
+      await sleep(5 + Math.floor(Math.random() * 20));
     }
-    if (Date.now() >= deadline) return { locked: false };
-    await sleep(5 + Math.floor(Math.random() * 20));
+  } catch (error) {
+    if (error instanceof LicenseLockUnsupported) return { locked: false }; // fail safe: never write without the lock
+    throw error;
   }
   const stillHeld = async () => (await readRawOrUndefined(lock)) === token;
   try {

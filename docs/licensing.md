@@ -87,14 +87,21 @@ is answering is detected even when there was no `license.json` at the start; it 
 
 Cross-process lock. Every write of `license.json` (the compare-and-swap in `resolveLicense` and
 `license activate`, including revocations, and `license deactivate`'s marker write + removal) holds
-`<config dir>/a11ygate/license.json.lock` for the re-read + compare + rename only. The lock file is created
-with `O_EXCL` (mode 0600) and contains the process id, a timestamp, a random nonce and the hostname, never the
-key; it is removed afterwards, also after an error. A writer retries for up to 5 seconds (`LICENSE_LOCK_WAIT_MS`).
+`<config dir>/a11ygate/license.json.lock` for the re-read + compare + rename only. The lock file contains the
+process id, a timestamp, a random nonce and the hostname, never the key; it is removed afterwards, also after an
+error. Lock and recovery-claim files are published atomically with their complete content: the token is written
+to a unique temp file next to them (`<file>.tmp.<uuid>`, mode 0600), which is then hard-linked to the lock path
+(this fails if the file exists, exactly like `O_EXCL`); the temp file is removed in all cases. A lock or claim
+file is therefore never visible empty or partially written, and its content never changes while it exists.
+If the filesystem holding the config dir does not support hard links (`EPERM`, `ENOTSUP`, `ENOSYS`), the lock
+is not taken and nothing is written (same as a lock timeout: a refresh is judged from the file as it is,
+`deactivate` exits 2). A temp file left by a crash is harmless (never read) and may be deleted. A writer retries for up to 5 seconds (`LICENSE_LOCK_WAIT_MS`).
 A held lock is never taken over by age: it is taken over only when it was written on this host and its process
 id is no longer running (a crashed process). A lock from another host (a config dir shared over the network) or
 from a live process is never taken over, however old. Only a lock whose content cannot be read as
-`pid time nonce hostname` (a crash between the create and the write) is taken over once it is older than
-60 seconds (`LICENSE_LOCK_STALE_MS`). Stale-lock recovery is serialized by a second `O_EXCL` file next to the
+`pid time nonce hostname` is taken over once it is older than 60 seconds (`LICENSE_LOCK_STALE_MS`). Because
+of the atomic publish no current a11ygate writer ever creates such a file, so this rule only clears foreign,
+corrupt or pre-release leftovers and can never remove a lock whose creator is still running. Stale-lock recovery is serialized by a second `O_EXCL` file next to the
 lock, specific to the exact content judged stale: `license.json.lock.recover.<sha256(content) prefix>`. Only
 the process holding that claim re-reads the lock and removes it, and only if it still carries exactly the
 same content (and inode) and is still judged stale; a lock is never renamed, moved aside or linked back.
