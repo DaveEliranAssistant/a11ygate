@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { chmod, link, mkdir, open, readFile, rename as fsRename, stat, unlink } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmod, mkdir, open, readFile, rename as fsRename, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
@@ -63,6 +63,11 @@ export type LicenseDeps = {
   afterCacheCompare?: () => Promise<void>;
   /** Test seam: how long a writer waits for the license lock (default LICENSE_LOCK_WAIT_MS). */
   lockWaitMs?: number;
+  /**
+   * Test seam: awaited after a held lock file was judged stale (its exact content is passed) and before any
+   * recovery step (claim, re-verify, unlink), so a test can change the lock file in between.
+   */
+  afterStaleLockJudged?: (staleContent: string) => Promise<void>;
 };
 
 type GumroadPurchase = {
@@ -153,14 +158,15 @@ function pidAlive(pid: number): boolean {
 }
 
 /**
- * Whether a held lock may be taken over: only if this host wrote it and its pid is no longer running, or
- * (unparseable content only) it is older than LICENSE_LOCK_STALE_MS. A lock from another host or a live pid
- * is never taken over, however old. Returns the inode that was judged, or undefined.
+ * Whether a held lock (or recovery claim) file may be recovered: only if this host wrote it and its pid is no
+ * longer running, or (unparseable content only: a crash between the O_EXCL create and the token write, or a
+ * legacy file) its mtime is older than LICENSE_LOCK_STALE_MS. A file from another host or a live pid is never
+ * recovered, however old. Returns the exact content that was judged stale (plus its inode), or undefined.
  */
-async function staleLockIno(lock: string): Promise<number | undefined> {
+async function judgeStaleLock(file: string): Promise<{ content: string; ino: number } | undefined> {
   let handle;
   try {
-    handle = await open(lock, 'r');
+    handle = await open(file, 'r');
   } catch {
     return undefined;
   }
@@ -169,28 +175,81 @@ async function staleLockIno(lock: string): Promise<number | undefined> {
     const parts = content.trim().split(' ');
     const pid = Number(parts[0]);
     if (parts.length === 4 && Number.isInteger(pid) && pid > 0 && parts[3]) {
-      return parts[3] === os.hostname() && !pidAlive(pid) ? held.ino : undefined;
+      return parts[3] === os.hostname() && !pidAlive(pid) ? { content, ino: held.ino } : undefined;
     }
-    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? held.ino : undefined;
+    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? { content, ino: held.ino } : undefined;
   } finally {
     await handle.close();
   }
 }
 
+/** How many levels of dead recovery claims (claim of a claim ...) are recovered before a writer just waits. */
+const LICENSE_LOCK_RECOVERY_DEPTH = 3;
+
 /**
- * Removes a stale lock only if it is still the same stale file: it is renamed aside first, and if the
- * renamed file turns out to be a different (fresh) lock it is linked back (no-op if a newer lock exists).
+ * `<file>.recover.<sha256(stale content) prefix>`: the O_EXCL claim that serializes recovery of ONE judged
+ * stale content of `file`. Lock tokens contain a uuid and are never reused, so at most one live process can
+ * ever hold the claim for a given dead token.
  */
-async function takeOverStaleLock(lock: string, staleIno: number): Promise<void> {
-  const aside = `${lock}.stale.${process.pid}.${randomUUID()}`;
+export function licenseLockRecoveryFile(file: string, staleContent: string): string {
+  return `${file}.recover.${createHash('sha256').update(staleContent).digest('hex').slice(0, 16)}`;
+}
+
+function lockToken(): string {
+  return `${process.pid} ${new Date().toISOString()} ${randomUUID()} ${os.hostname()}\n`;
+}
+
+/** O_EXCL-creates `file` with `token` (mode 0600). False if it already exists. */
+async function createExclusive(file: string, token: string): Promise<boolean> {
   try {
-    await fsRename(lock, aside);
-  } catch {
-    return; // already gone or taken over by another process
+    const handle = await open(file, 'wx', 0o600);
+    try {
+      await handle.writeFile(token, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+    return false;
   }
-  const moved = await stat(aside).catch(() => undefined);
-  if (moved && moved.ino !== staleIno) await link(aside, lock).catch(() => {});
-  await unlink(aside).catch(() => {});
+}
+
+/**
+ * Stale-lock recovery (data consistency between concurrent writers). Removes `file` only if, while holding
+ * the claim for exactly `stale.content`, the file still carries that exact content (and inode) and is still
+ * judged stale; otherwise it is left alone. A lock file is never renamed, moved aside or linked back.
+ * Returns whether a retry is worthwhile at once (false: a live recoverer holds the claim, so the caller waits).
+ *
+ * Why this cannot remove a newer (live) lock: a lock file with content C is unlinked only by (a) its holder,
+ * whose token is C, or (b) the holder of the claim for C. Claims are O_EXCL, so at most one recoverer is
+ * between "verify C" and "unlink" for a given C, and while it is there nobody else can remove the file that
+ * carries C (its holder is dead). A newer lock carries a different token (fresh uuid), so the verify fails.
+ * A claim whose holder died is itself recovered by the same rule (claim of the claim, bounded depth); a live
+ * claim holder (even a paused one) is never recovered. Leftover claims for tokens that no longer exist are
+ * harmless: they can only ever match that dead token.
+ *
+ * Invariant: a revoked/deactivated record (valid:false written by refund/deactivate under the lock) can never
+ * be overwritten by a stale refresh holder, because recovery never removes or moves a live holder's lock, so
+ * a holder's stillHeld() re-check before its rename is true only while no other writer could have written.
+ */
+async function recoverStaleLock(file: string, stale: { content: string; ino: number }, depth = 0): Promise<boolean> {
+  const claim = licenseLockRecoveryFile(file, stale.content);
+  const token = lockToken();
+  if (!(await createExclusive(claim, token))) {
+    // Another recoverer holds (or held) the claim for this exact content. Recover the claim only if its holder
+    // is dead; then the caller simply retries from the start.
+    const staleClaim = await judgeStaleLock(claim);
+    return staleClaim !== undefined && depth < LICENSE_LOCK_RECOVERY_DEPTH && recoverStaleLock(claim, staleClaim, depth + 1);
+  }
+  try {
+    const again = await judgeStaleLock(file);
+    if (!again || again.content !== stale.content || again.ino !== stale.ino) return true; // changed: just retry
+    await unlink(file).catch(() => {});
+    return true;
+  } finally {
+    if ((await readRawOrUndefined(claim)) === token) await unlink(claim).catch(() => {});
+  }
 }
 
 /**
@@ -204,24 +263,14 @@ export async function withLicenseLock<T>(
 ): Promise<{ locked: true; value: T } | { locked: false }> {
   const lock = licenseLockFile(deps);
   await mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
-  const token = `${process.pid} ${new Date().toISOString()} ${randomUUID()} ${os.hostname()}\n`;
+  const token = lockToken();
   const deadline = Date.now() + (deps.lockWaitMs ?? LICENSE_LOCK_WAIT_MS);
   for (;;) {
-    try {
-      const handle = await open(lock, 'wx', 0o600);
-      try {
-        await handle.writeFile(token, 'utf8');
-      } finally {
-        await handle.close();
-      }
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
-    }
-    const staleIno = await staleLockIno(lock);
-    if (staleIno !== undefined) {
-      await takeOverStaleLock(lock, staleIno);
-      continue;
+    if (await createExclusive(lock, token)) break;
+    const stale = await judgeStaleLock(lock);
+    if (stale) {
+      await deps.afterStaleLockJudged?.(stale.content);
+      if (await recoverStaleLock(lock, stale) && Date.now() < deadline) continue;
     }
     if (Date.now() >= deadline) return { locked: false };
     await sleep(5 + Math.floor(Math.random() * 20));

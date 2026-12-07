@@ -94,8 +94,14 @@ A held lock is never taken over by age: it is taken over only when it was writte
 id is no longer running (a crashed process). A lock from another host (a config dir shared over the network) or
 from a live process is never taken over, however old. Only a lock whose content cannot be read as
 `pid time nonce hostname` (a crash between the create and the write) is taken over once it is older than
-60 seconds (`LICENSE_LOCK_STALE_MS`). A taken-over lock is moved aside and removed only if it is still that same
-file. Right before its rename (or removal) the holder re-reads the lock file and does not write unless it still
+60 seconds (`LICENSE_LOCK_STALE_MS`). Stale-lock recovery is serialized by a second `O_EXCL` file next to the
+lock, specific to the exact content judged stale: `license.json.lock.recover.<sha256(content) prefix>`. Only
+the process holding that claim re-reads the lock and removes it, and only if it still carries exactly the
+same content (and inode) and is still judged stale; a lock is never renamed, moved aside or linked back.
+Tokens contain a random uuid and are never reused, so a newer lock (another holder) can never be removed by
+a recovery of an older dead token. A recovery claim whose process died is itself recovered by the same
+same-host dead-pid rule (bounded to 3 levels); a live claim holder is never overridden, the others just wait.
+Right before its rename (or removal) the holder re-reads the lock file and does not write unless it still
 holds its own token. If the lock cannot be acquired in time the writer does not write (a refresh is
 judged from the file as it is; `deactivate` exits 2, changes nothing and prints the lock file path, which may
 be deleted by hand only if no other a11ygate process is running). Invariant: a revoked

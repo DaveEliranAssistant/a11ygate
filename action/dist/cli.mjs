@@ -209,7 +209,7 @@ function groupSharedComponents(findings) {
 }
 
 // packages/cli/src/run.ts
-import { mkdir as mkdir12, readFile as readFile12, realpath as realpath3, stat as stat8, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
+import { mkdir as mkdir12, readFile as readFile12, realpath as realpath3, stat as stat7, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
 import path24 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -4031,27 +4031,27 @@ async function crawl(options) {
     skipped.push(entry);
   };
   const enqueue = (href, base, depth, from) => {
-    const link2 = classifyLink(href, base, origin);
-    if (!link2.ok) {
-      skip({ url: link2.url, reason: link2.reason, ...from ? { from } : {} });
+    const link = classifyLink(href, base, origin);
+    if (!link.ok) {
+      skip({ url: link.url, reason: link.reason, ...from ? { from } : {} });
       return;
     }
-    if (seen.has(link2.url)) return;
+    if (seen.has(link.url)) return;
     if (seen.size >= MAX_DISCOVERED_URLS) {
       skip({ url: start, reason: "discovery-cap" });
       return;
     }
-    seen.add(link2.url);
+    seen.add(link.url);
     let reason;
-    if (options.exclude?.some((g) => matchesGlob(link2.url, g))) reason = "excluded";
-    else if (options.include?.length && !options.include.some((g) => matchesGlob(link2.url, g))) reason = "not-included";
+    if (options.exclude?.some((g) => matchesGlob(link.url, g))) reason = "excluded";
+    else if (options.include?.length && !options.include.some((g) => matchesGlob(link.url, g))) reason = "not-included";
     else if (depth > (options.maxDepth ?? Infinity)) reason = "depth";
-    else if (!robotsAllowsUrl(options.robots, link2.url)) reason = "robots";
+    else if (!robotsAllowsUrl(options.robots, link.url)) reason = "robots";
     if (reason) {
-      skip({ url: link2.url, reason, ...from ? { from } : {} });
+      skip({ url: link.url, reason, ...from ? { from } : {} });
       return;
     }
-    queue.push({ url: link2.url, depth });
+    queue.push({ url: link.url, depth });
   };
   enqueue(start, start, 0);
   if (crawling) for (const seed of (options.seedUrls ?? []).slice(0, MAX_DISCOVERED_URLS)) enqueue(seed, start, 0);
@@ -12124,8 +12124,8 @@ ${debugDetail(error)}`);
 }
 
 // packages/cli/src/license.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { chmod, link, mkdir as mkdir11, open, readFile as readFile11, rename as fsRename2, stat as stat7, unlink as unlink3 } from "node:fs/promises";
+import { createHash as createHash7, randomUUID as randomUUID2 } from "node:crypto";
+import { chmod, mkdir as mkdir11, open, readFile as readFile11, rename as fsRename2, unlink as unlink3 } from "node:fs/promises";
 import os2 from "node:os";
 import path23 from "node:path";
 
@@ -12235,10 +12235,10 @@ function pidAlive(pid) {
     return error?.code !== "ESRCH";
   }
 }
-async function staleLockIno(lock) {
+async function judgeStaleLock(file) {
   let handle;
   try {
-    handle = await open(lock, "r");
+    handle = await open(file, "r");
   } catch {
     return void 0;
   }
@@ -12247,48 +12247,64 @@ async function staleLockIno(lock) {
     const parts = content.trim().split(" ");
     const pid = Number(parts[0]);
     if (parts.length === 4 && Number.isInteger(pid) && pid > 0 && parts[3]) {
-      return parts[3] === os2.hostname() && !pidAlive(pid) ? held.ino : void 0;
+      return parts[3] === os2.hostname() && !pidAlive(pid) ? { content, ino: held.ino } : void 0;
     }
-    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? held.ino : void 0;
+    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? { content, ino: held.ino } : void 0;
   } finally {
     await handle.close();
   }
 }
-async function takeOverStaleLock(lock, staleIno) {
-  const aside = `${lock}.stale.${process.pid}.${randomUUID2()}`;
+var LICENSE_LOCK_RECOVERY_DEPTH = 3;
+function licenseLockRecoveryFile(file, staleContent) {
+  return `${file}.recover.${createHash7("sha256").update(staleContent).digest("hex").slice(0, 16)}`;
+}
+function lockToken() {
+  return `${process.pid} ${(/* @__PURE__ */ new Date()).toISOString()} ${randomUUID2()} ${os2.hostname()}
+`;
+}
+async function createExclusive(file, token) {
   try {
-    await fsRename2(lock, aside);
-  } catch {
-    return;
+    const handle = await open(file, "wx", 384);
+    try {
+      await handle.writeFile(token, "utf8");
+    } finally {
+      await handle.close();
+    }
+    return true;
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    return false;
   }
-  const moved = await stat7(aside).catch(() => void 0);
-  if (moved && moved.ino !== staleIno) await link(aside, lock).catch(() => {
-  });
-  await unlink3(aside).catch(() => {
-  });
+}
+async function recoverStaleLock(file, stale, depth = 0) {
+  const claim = licenseLockRecoveryFile(file, stale.content);
+  const token = lockToken();
+  if (!await createExclusive(claim, token)) {
+    const staleClaim = await judgeStaleLock(claim);
+    return staleClaim !== void 0 && depth < LICENSE_LOCK_RECOVERY_DEPTH && recoverStaleLock(claim, staleClaim, depth + 1);
+  }
+  try {
+    const again = await judgeStaleLock(file);
+    if (!again || again.content !== stale.content || again.ino !== stale.ino) return true;
+    await unlink3(file).catch(() => {
+    });
+    return true;
+  } finally {
+    if (await readRawOrUndefined(claim) === token) await unlink3(claim).catch(() => {
+    });
+  }
 }
 async function withLicenseLock(deps, fn) {
   const lock = licenseLockFile(deps);
   await mkdir11(path23.dirname(lock), { recursive: true, mode: 448 });
-  const token = `${process.pid} ${(/* @__PURE__ */ new Date()).toISOString()} ${randomUUID2()} ${os2.hostname()}
-`;
+  const token = lockToken();
   const deadline = Date.now() + (deps.lockWaitMs ?? LICENSE_LOCK_WAIT_MS);
   for (; ; ) {
-    try {
-      const handle = await open(lock, "wx", 384);
-      try {
-        await handle.writeFile(token, "utf8");
-      } finally {
-        await handle.close();
-      }
-      break;
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-    }
-    const staleIno = await staleLockIno(lock);
-    if (staleIno !== void 0) {
-      await takeOverStaleLock(lock, staleIno);
-      continue;
+    if (await createExclusive(lock, token)) break;
+    const stale = await judgeStaleLock(lock);
+    if (stale) {
+      await deps.afterStaleLockJudged?.(stale.content);
+      if (await recoverStaleLock(lock, stale) && Date.now() < deadline) continue;
     }
     if (Date.now() >= deadline) return { locked: false };
     await sleep(5 + Math.floor(Math.random() * 20));
@@ -12688,7 +12704,7 @@ async function readDocuments(files, cwd) {
   for (const file of files) {
     const absolute = resolveInput(cwd, file);
     try {
-      const info = await stat8(absolute);
+      const info = await stat7(absolute);
       if (!info.isFile()) return { ok: false, error: `${file}: not a file.` };
       if (info.size === 0) return { ok: false, error: `${file}: The file is empty.` };
       if (info.size > MAX_AXE_JSON_BYTES) {
@@ -12847,7 +12863,7 @@ ${debugDetail(error)}`);
         if ((await lstat6(absolute).catch(() => null))?.isSymbolicLink()) throw new Error("Dangling symlinks are not safe output/input paths.");
         return path24.join(await realpath3(path24.dirname(absolute)).catch(() => path24.dirname(absolute)), path24.basename(absolute));
       });
-      const info = await stat8(absolute).catch(() => null);
+      const info = await stat7(absolute).catch(() => null);
       return { canonical: canonical2, inode: info ? `${info.dev}:${info.ino}` : null };
     };
     const inputs = await Promise.all([...options.current, ...options.baseline, ...options.manualEvidence ? [options.manualEvidence] : []].map(identify));
