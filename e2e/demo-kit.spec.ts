@@ -3,8 +3,11 @@
 // items (a) and (d). It runs `node scripts/demo.mjs --ci` against the local fixture app only
 // (127.0.0.1, ephemeral port). It does not use the Next server that playwright.config.ts starts.
 import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
+import { seedProLicense } from '../tests/license-fixture';
 
 const repoRoot = path.resolve(__dirname, '..');
 const DISCLAIMER = 'Automated testing only. Not a WCAG audit, certification or legal advice.';
@@ -19,12 +22,15 @@ type Summary = {
 
 test('demo kit: exit 1 -> 0 -> 0 -> 1, exactly one new finding, under 3 minutes (A11Y-R68)', async () => {
   test.setTimeout(180_000);
+  // `evidence pack` is a paid command (A11Y-R99): the demo's CLI children get a seeded TEST Pro license
+  // (tests/license-fixture.ts) via XDG_CONFIG_HOME, which scripts/demo.mjs passes on through process.env.
+  const licenseDir = await mkdtemp(path.join(os.tmpdir(), 'a11ygate-demo-license-'));
   const started = Date.now();
   const { stdout, code } = await new Promise<{ stdout: string; code: number }>((resolve) => {
     execFile(process.execPath, [path.join(repoRoot, 'scripts/demo.mjs'), '--ci'],
-      { cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 175_000 },
+      { cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 175_000, env: { ...process.env, ...seedProLicense(licenseDir) } },
       (error, out) => resolve({ stdout: out, code: error ? (typeof error.code === 'number' ? error.code : 2) : 0 }));
-  });
+  }).finally(() => rm(licenseDir, { recursive: true, force: true }));
   const wallMs = Date.now() - started;
   const line = stdout.split('\n').find((l) => l.startsWith('DEMO_SUMMARY '));
   expect(line, stdout).toBeDefined();

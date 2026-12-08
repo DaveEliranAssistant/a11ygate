@@ -16,18 +16,18 @@ The CLI and the web checker are free. Two paid tiers are sold on Gumroad, which 
 
 The tier values live in one file, [`config/pricing-tiers.json`](../config/pricing-tiers.json). It is bundled into the CLI by `packages/cli/build.mjs` and read by the web pricing page.
 
-The real Gumroad products are filled in (Full report: product `L6clEPfSDNShq_aniVUD-w==`, <https://qaatlas.gumroad.com/l/fxxzo>; Pro: product `njEC1JGbe5gAo8tW52tilA==`, <https://qaatlas.gumroad.com/l/sgxicw>). **Enforcement is still off** because of one explicit switch in the same file:
+The real Gumroad products are filled in (Full report: product `L6clEPfSDNShq_aniVUD-w==`, <https://qaatlas.gumroad.com/l/fxxzo>; Pro: product `njEC1JGbe5gAo8tW52tilA==`, <https://qaatlas.gumroad.com/l/sgxicw>). **Enforcement is on** as of 2026-12-08 (owner approval), through one explicit switch in the same file:
 
 ```json
-"enforcementEnabled": false
+"enforcementEnabled": true
 ```
 
-Enforcement is on only when every product id and checkout URL is real (no `REPLACE…` placeholder, `isConfigured()`) **and** `enforcementEnabled` is the boolean `true` (`isEnforced()` in `packages/cli/src/license-config.ts`). While it is off, every command behaves exactly as before: gated commands read no file and make no network request. `a11ygate license activate <key>` and `license status` already work, so a real key can be checked before the switch is flipped.
+Enforcement is on only when every product id and checkout URL is real (no `REPLACE…` placeholder, `isConfigured()`) **and** `enforcementEnabled` is the boolean `true` (`isEnforced()` in `packages/cli/src/license-config.ts`). With enforcement on, `a11ygate report pdf` and `a11ygate evidence pack` need a Full report or Pro license, and `a11ygate ci --projects` and `a11ygate trend` need a Pro license. The CLI's other commands and the web checker stay free. Setting `enforcementEnabled` back to `false` (then `npm run cli:build`) turns every gated command free again: the license check then reads no license file and makes no network request (the commands still read their own inputs as usual).
 
-The owner flips `enforcementEnabled` to `true` (then `npm run cli:build`) **only after**:
+Both prerequisites below were met on 2026-12-08:
 
-1. enabling "Generate a unique license key per sale" on **both** Gumroad products (product → Content → license key; on 2026-12-08 both public product pages reported `is_licensed: true`, read from the public pages), and
-2. verifying one real key with `a11ygate license activate <key>` (and `a11ygate license status`).
+1. the "License key" block is added on **both** Gumroad products (product → Content → Insert → License key; on 2026-12-08 both public product pages reported `is_licensed: true`, read from the public pages), and
+2. one real key (a Pro test purchase by the owner) was verified on 2026-12-08 20:46 UTC with the repository build of the CLI (main `941c18b`): `a11ygate license activate <key>` printed "Activated Pro license ****BE54" (exit 0) and `a11ygate license status` printed "License: ****BE54 (stored)", "Tier: Pro", "Subscription: active" (exit 0). `activate` tries the Full report product first, then Pro, so the key validated against the Pro product (`sgxicw`). Only the last four characters of the key are recorded here.
 
 This is a repository config value, not an environment variable. There is no environment variable that bypasses enforcement once it is on.
 
