@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { CLI_NPM_SENTENCE } from '../lib/copy';
 
 // Body text of `/` on main at 7e04729 with the flag off and the waitlist unavailable.
@@ -15,6 +15,22 @@ export async function expectFlagOffHome(page: Page): Promise<void> {
   expect(text).not.toContain(OLD_NPM_SENTENCE);
   expect(text).toBe(MAIN_FLAG_OFF.replace(OLD_NPM_SENTENCE, CLI_NPM_SENTENCE));
   await expect(page.locator('#offer-heading')).toHaveCount(0);
+  await expect(page.locator('#pricing-heading')).toHaveCount(0);
+  expect(text).not.toMatch(/\$\d/);
+}
+
+/** A11Y-R99: the old $990/yr web offer (yearly plan, pilot, invoice fallback) must not appear on / or /pricing. */
+export const OLD_WEB_OFFER = /990|per year|\/year|yearly|21-day|3-week|pilot|invoice/i;
+
+/** The two real Gumroad tiers from config/pricing-tiers.json, checked against the literal owner-approved URLs. */
+export async function expectGumroadTierLinks(scope: Locator): Promise<void> {
+  const full = scope.getByRole('link', { name: 'Buy Full report ($19 one-time)', exact: true });
+  const pro = scope.getByRole('link', { name: 'Buy Pro ($9 per month)', exact: true });
+  await expect(full).toHaveAttribute('href', 'https://eliranbardavid.gumroad.com/l/fxxzo');
+  await expect(pro).toHaveAttribute('href', 'https://eliranbardavid.gumroad.com/l/sgxicw');
+  for (const link of [full, pro]) await expect(link).toHaveAttribute('rel', 'noopener');
+  await expect(scope.getByText(/\bFree\b/).first()).toBeVisible();
+  await expect(scope.getByRole('link', { name: /^Subscribe|invoice on request|Request a (free )?pilot/ })).toHaveCount(0);
 }
 
 export async function withOfferServer(

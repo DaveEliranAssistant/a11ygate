@@ -1,18 +1,23 @@
 # Billing setup
 
-1. **Owner action** — Choose a hosted checkout provider and complete account, tax, VAT and invoicing setup for your Israeli business registration.
-2. **Owner action** — Create the product “A11yGate yearly” at $990 USD per year. Check the amount and billing interval against [the pricing config](../config/pricing.json).
-3. **Owner action** — Copy the public HTTPS hosted checkout URL for that product.
-4. **Owner action** — Set `A11YGATE_CHECKOUT_URL` to the public URL and `A11YGATE_PRICING_ENABLED` to `1` in the target Vercel environment. To launch with invoice requests, leave the checkout URL unset.
-5. **Owner action** — Decide where pilot requests go. Either set `A11YGATE_PILOT_REQUEST_URL` to an `https:` URL (no credentials) or a `mailto:` address, or leave it unset so "Request a free pilot" opens the existing waitlist form (stored in the waitlist database, which you read). Any other value is ignored with a server warning.
-6. **Owner action** — Redeploy and verify the price and checkout link or invoice link on `/pricing`, and the offer section and "Request a free pilot" link on `/`.
+The web offer is the two Gumroad products in [the tiers config](../config/pricing-tiers.json), the single source of truth for names, prices and checkout links. The CLI and the web checker stay free.
+
+| Tier | Price | Gumroad product id | Checkout URL | Unlocks |
+| --- | --- | --- | --- | --- |
+| Full report | $19 one-time | `L6clEPfSDNShq_aniVUD-w==` | <https://eliranbardavid.gumroad.com/l/fxxzo> | `a11ygate report pdf`, `a11ygate evidence pack` |
+| Pro | $9 per month | `njEC1JGbe5gAo8tW52tilA==` | <https://eliranbardavid.gumroad.com/l/sgxicw> | everything in Full report, `a11ygate ci --projects`, `a11ygate trend` |
+
+1. **Owner action** — Keep the two Gumroad products above published. If a price or URL changes, change it in `config/pricing-tiers.json` only; `/`, `/pricing` and the CLI read it from there.
+2. **Owner action** — Set `A11YGATE_PRICING_ENABLED` to `1` in the Vercel **production** environment to show the tiers. The flag is off in code and is read at request time.
+3. **Owner action** — Redeploy and check: `/` shows a Pricing section with Free, Full report ($19 one-time) and Pro ($9 per month) and buy links to the two checkout URLs; `/pricing` shows the same three tiers, what each unlocks, and the same buy links.
+4. Run `npm run go-live:preflight` with the intended env in your shell to see what `/` and `/pricing` will show before changing Vercel.
 
 With `A11YGATE_PRICING_ENABLED` off, `/` shows no price or pilot offer. Vercel applies env changes on the next deployment; statically rendered pages (`/privacy`, `/report`) take the footer disclaimer line from the build-time flag.
 
-**Owner action** — Fill in the provider comparison before choosing a provider.
+With the flag off, `/pricing` returns 404.
 
-| Provider | Hosted checkout | Fees | VAT and invoicing | Notes |
-| --- | --- | --- | --- | --- |
-| [[OWNER: candidate]] | | | | |
+`A11YGATE_CHECKOUT_URL` and `A11YGATE_PILOT_REQUEST_URL` no longer change `/` or `/pricing`. The preflight still validates them because the CLI pilot and quote tooling reads `A11YGATE_CHECKOUT_URL` (see `docs/pilot/`).
+
+License keys and enforcement are a separate switch (`enforcementEnabled` in the tiers config, off today); see [licensing](licensing.md).
 
 Automated testing only. Not a WCAG audit, certification or legal advice.

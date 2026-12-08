@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import {
-  formatAnnualPrice,
   getCheckoutUrl,
   getPilotRequestUrl,
   parsePricingFlag,
@@ -21,28 +20,27 @@ if (enabled === undefined) {
   errors.push('A11YGATE_PRICING_ENABLED must be 1, true, 0, false, or unset.');
 }
 const checkout = getCheckoutUrl(env, warn);
-const pilotUrl = getPilotRequestUrl(env, warn);
+getPilotRequestUrl(env, warn);
 
 console.log('Automated testing only. Not a WCAG audit, certification or legal advice.');
 if (errors.length) {
   for (const error of errors) console.error(`Error: ${error}`);
   process.exitCode = 1;
 } else {
-  const pricing = JSON.parse(readFileSync(new URL('../config/pricing.json', import.meta.url), 'utf8'));
-  const price = formatAnnualPrice(pricing);
-  const pilotPrice = pricing.pilot.priceUsd === 0 ? 'free' : `USD ${pricing.pilot.priceUsd}`;
-  const pilotLength = Math.ceil(pricing.pilot.lengthDays / 7);
-  const destination = describeDestination(pilotUrl);
+  // A11Y-R99: with the flag on, / and /pricing show Free plus the paid tiers from config/pricing-tiers.json.
+  // A11YGATE_PILOT_REQUEST_URL is still validated above, but the web pages no longer link to it.
+  const tiersConfig = JSON.parse(readFileSync(new URL('../config/pricing-tiers.json', import.meta.url), 'utf8'));
+  const tiers = tiersConfig.tiers.map((tier) => {
+    const billing = tier.billing === 'monthly' ? 'per month' : 'one-time';
+    return `${tier.name} $${tier.priceUsd} ${billing} → ${describeDestination(tier.checkoutUrl)}`;
+  });
+  const offer = `Free; ${tiers.join('; ')} (${tiersConfig.currency})`;
   const checkoutDestination = checkout ? describeDestination(checkout) : undefined;
 
   console.table({
-    'Home offer': enabled ? `${price} per year (${pricing.currency}); ${pilotLength}-week pilot (${pilotPrice})` : 'offer hidden',
-    'Home pilot CTA': enabled ? destination : 'hidden',
-    'Home form': enabled && !pilotUrl ? 'Pilot request form' : 'Waitlist',
-    '/pricing button': !enabled ? '404 (pricing disabled)' : checkoutDestination
-      ? `Subscribe — ${price}/year → ${checkoutDestination}`
-      : `invoice on request → ${destination}`,
-    '/pricing pilot CTA': enabled ? destination : 'hidden',
+    'Home offer': enabled ? offer : 'offer hidden',
+    'Home form': 'Waitlist',
+    '/pricing': enabled ? offer : '404 (pricing disabled)',
     'Quote payment line': checkoutDestination ? `Checkout link → ${checkoutDestination}` : 'invoice on request',
   });
 }

@@ -1,17 +1,15 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
-import pricing from '../config/pricing.json';
-import { PILOT_REQUEST_HREF } from '../lib/billing';
+import tiersConfig from '../config/pricing-tiers.json';
 import { AUTOMATED_TESTING_DISCLAIMER, SAMPLE_DELIVERABLES_URL, SITE_URL } from '../lib/copy';
 import { expectNoSeriousViolations } from './support';
 
+// A11Y-R99: the old A11YGATE_CHECKOUT_URL (yearly plan) must not bring back a subscribe link on /pricing.
 const testCheckout = 'https://checkout.example.test/subscribe?plan=yearly';
-const price = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: pricing.currency,
-  maximumFractionDigits: 0,
-}).format(pricing.priceUsdPerYear);
+const FULL_REPORT_URL = 'https://eliranbardavid.gumroad.com/l/fxxzo';
+const PRO_URL = 'https://eliranbardavid.gumroad.com/l/sgxicw';
+const OLD_OFFER = /990|per year|\/year|yearly|21-day|pilot|invoice/i;
 
 test('pricing flag off returns HTTP 404 and omits pricing from the sitemap', async ({ request }) => {
   expect((await request.get('/pricing')).status()).toBe(404);
@@ -21,8 +19,8 @@ test('pricing flag off returns HTTP 404 and omits pricing from the sitemap', asy
   expect(await sitemap.text()).not.toContain('/pricing');
 });
 
-for (const mode of ['invoice', 'checkout'] as const) {
-  test(`pricing flag on shows the plan and ${mode} link in production`, async ({ page }) => {
+for (const mode of ['no-checkout-env', 'old-checkout-env'] as const) {
+  test(`pricing flag on shows Free, Full report and Pro with the Gumroad links in production (${mode})`, async ({ page }) => {
     const server = spawn(process.execPath, [
       'node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', '0',
     ], {
@@ -30,8 +28,8 @@ for (const mode of ['invoice', 'checkout'] as const) {
         ...process.env,
         NODE_ENV: 'production',
         NEXT_TELEMETRY_DISABLED: '1',
-        A11YGATE_PRICING_ENABLED: mode === 'invoice' ? '1' : 'true',
-        A11YGATE_CHECKOUT_URL: mode === 'checkout' ? testCheckout : '',
+        A11YGATE_PRICING_ENABLED: mode === 'no-checkout-env' ? '1' : 'true',
+        A11YGATE_CHECKOUT_URL: mode === 'old-checkout-env' ? testCheckout : '',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -55,26 +53,29 @@ for (const mode of ['invoice', 'checkout'] as const) {
       const response = await page.goto(`${base}/pricing`);
       expect(response?.status()).toBe(200);
       const main = page.getByRole('main');
-      await expect(main.getByRole('heading', { name: `${pricing.plan} pricing` })).toBeVisible();
-      await expect(main.getByText(`${price}/year (${pricing.currency})`, { exact: true })).toBeVisible();
-      await expect(main.getByRole('heading', { name: `3-week free pilot` })).toBeVisible();
+      await expect(main.getByRole('heading', { level: 1, name: 'A11yGate pricing' })).toBeVisible();
+      await expect(main.getByText('The CLI and the web checker stay free.', { exact: false })).toBeVisible();
+      for (const name of ['Free', 'Full report', 'Pro']) {
+        await expect(main.getByRole('heading', { level: 3, name, exact: true })).toBeVisible();
+      }
+      await expect(main.getByText('$19 one-time', { exact: true })).toBeVisible();
+      await expect(main.getByText('$9 per month', { exact: true })).toBeVisible();
+      await expect(main.getByText('Unlocks: a11ygate report pdf, a11ygate evidence pack.', { exact: true })).toBeVisible();
+      await expect(main.getByText('Unlocks: everything in Full report, a11ygate ci --projects, a11ygate trend.', { exact: true })).toBeVisible();
+      const full = main.getByRole('link', { name: 'Buy Full report ($19 one-time)', exact: true });
+      const pro = main.getByRole('link', { name: 'Buy Pro ($9 per month)', exact: true });
+      await expect(full).toHaveAttribute('href', FULL_REPORT_URL);
+      await expect(pro).toHaveAttribute('href', PRO_URL);
+      for (const link of [full, pro]) await expect(link).toHaveAttribute('rel', 'noopener');
+      expect(tiersConfig.tiers.map((tier) => tier.checkoutUrl)).toEqual([FULL_REPORT_URL, PRO_URL]);
       await expect(main.getByText(AUTOMATED_TESTING_DISCLAIMER, { exact: false })).toBeVisible();
-      expect(await response!.text()).not.toContain('[[OWNER: tax/invoice wording]]');
+      const html = await response!.text();
+      expect(html).not.toContain('[[OWNER: tax/invoice wording]]');
+      expect(html).not.toContain(testCheckout);
+      expect(await main.innerText()).not.toMatch(OLD_OFFER);
+      await expect(main.getByRole('link', { name: /^Subscribe|invoice on request|Request a pilot/ })).toHaveCount(0);
       // A11Y-R79: link to the sample deliverables pack (docs/samples on GitHub main).
       await expect(main.getByRole('link', { name: 'See sample deliverables', exact: true })).toHaveAttribute('href', SAMPLE_DELIVERABLES_URL);
-
-      if (mode === 'checkout') {
-        const checkout = main.getByRole('link', { name: `Subscribe — ${price}/year`, exact: true });
-        await expect(checkout).toHaveAttribute('href', testCheckout);
-        await expect(checkout).toHaveAttribute('rel', 'noopener');
-        await expect(main.getByRole('link', { name: 'invoice on request' })).toHaveCount(0);
-      } else {
-        await expect(main.getByRole('link', { name: 'invoice on request' })).toHaveAttribute('href', PILOT_REQUEST_HREF);
-        await expect(main.getByRole('link', { name: /^Subscribe/ })).toHaveCount(0);
-        await page.getByRole('link', { name: 'invoice on request' }).click();
-        await expect(page.locator('#waitlist-heading')).toBeVisible();
-        await page.goto(`${base}/pricing`);
-      }
 
       const sitemap = await page.request.get(`${base}/sitemap.xml`);
       expect(sitemap.ok()).toBe(true);

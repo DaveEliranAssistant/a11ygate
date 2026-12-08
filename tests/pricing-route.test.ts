@@ -41,6 +41,14 @@ describe('/pricing route and the A11YGATE_PRICING_ENABLED flag (A11Y-R99)', () =
     }
     expect(html).toContain('$19 one-time');
     expect(html).toContain('$9 per month');
+    expect(html).toContain('<a href="https://eliranbardavid.gumroad.com/l/fxxzo" rel="noopener">Buy Full report ($19 one-time)</a>');
+    expect(html).toContain('<a href="https://eliranbardavid.gumroad.com/l/sgxicw" rel="noopener">Buy Pro ($9 per month)</a>');
+    expect(html).toContain('<h3>Free</h3>');
+    expect(html).toContain('The CLI and the web checker stay free.');
+    expect(html).toContain('Unlocks: a11ygate report pdf, a11ygate evidence pack.');
+    expect(html).toContain('Unlocks: everything in Full report, a11ygate ci --projects, a11ygate trend.');
+    // The old $990/yr plan, pilot and invoice fallback are gone (A11Y-R99 web offer).
+    expect(html).not.toMatch(/990|per year|\/year|yearly|21-day|pilot|invoice/i);
     expect(html).toContain(AUTOMATED_TESTING_DISCLAIMER);
     expect(html).not.toMatch(/\bcompliant\b|\bcertified\b|\bguarantee|\bconformant\b/i);
   });

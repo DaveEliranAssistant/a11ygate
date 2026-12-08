@@ -15,9 +15,7 @@ export function PaidTiers({ tiers = displayTiers() }: { tiers?: DisplayTier[] })
           <li key={tier.id}>
             <h3>{tier.name}</h3>
             <p>{tier.price} {tier.billing}</p>
-            <ul>
-              {tier.unlocks.map(item => <li key={item}>{item}</li>)}
-            </ul>
+            <p>Unlocks: {tier.unlocks.join(', ')}.</p>
             {tier.checkoutUrl ? (
               <a href={tier.checkoutUrl} rel="noopener">Buy {tier.name} ({tier.price} {tier.billing})</a>
             ) : (

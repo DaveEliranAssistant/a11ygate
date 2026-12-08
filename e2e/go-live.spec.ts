@@ -1,22 +1,14 @@
 import { expect, test } from '@playwright/test';
-import pricing from '../config/pricing.json';
-import { PILOT_REQUEST_HREF } from '../lib/billing';
 import { AUTOMATED_TESTING_DISCLAIMER, LEGAL_DISCLAIMER } from '../lib/copy';
-import { pilotRequestText } from '../lib/pilot-offer';
-import { blockOtherOrigins, expectFlagOffHome, withOfferServer } from './offer-support';
+import { blockOtherOrigins, expectFlagOffHome, expectGumroadTierLinks, OLD_WEB_OFFER, withOfferServer } from './offer-support';
 import { expectNoSeriousViolations } from './support';
-
-const price = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: pricing.currency,
-  maximumFractionDigits: 0,
-}).format(pricing.priceUsdPerYear);
 
 const states = [
   { name: 'off', enabled: false, pilotUrl: '', checkout: '' },
-  { name: 'invoice-waitlist', enabled: true, pilotUrl: '', checkout: '' },
-  { name: 'invoice-mailto', enabled: true, pilotUrl: 'mailto:pilot@example.test?subject=Pilot', checkout: '' },
-  { name: 'https-checkout', enabled: true, pilotUrl: '', checkout: 'https://checkout.example.test/buy?plan=yearly' },
+  { name: 'tiers', enabled: true, pilotUrl: '', checkout: '' },
+  // A11Y-R99: the old pilot and checkout env vars no longer change / or /pricing.
+  { name: 'tiers-old-pilot-mailto', enabled: true, pilotUrl: 'mailto:pilot@example.test?subject=Pilot', checkout: '' },
+  { name: 'tiers-old-checkout', enabled: true, pilotUrl: '', checkout: 'https://checkout.example.test/buy?plan=yearly' },
 ];
 
 for (const { name, enabled, pilotUrl, checkout } of states) {
@@ -30,18 +22,17 @@ for (const { name, enabled, pilotUrl, checkout } of states) {
       await page.route(`${origin}/api/waitlist`, (route) => route.fulfill({
         json: { available: enabled },
       }));
-      const pilotTarget = pilotUrl || PILOT_REQUEST_HREF;
       const home = await page.goto(origin);
       expect(home?.status()).toBe(200);
       if (enabled) {
         const offer = page.locator('section.offer');
-        await expect(offer.getByText(`${price} per year`, { exact: true })).toBeVisible();
+        await expect(offer.getByRole('heading', { level: 2, name: 'Pricing', exact: true })).toBeVisible();
+        await expectGumroadTierLinks(offer);
         await expect(offer.getByText(AUTOMATED_TESTING_DISCLAIMER, { exact: true })).toBeVisible();
-        await expect(offer.getByRole('link', { name: pilotRequestText, exact: true })).toHaveAttribute('href', pilotTarget);
-        await expect(page.locator('.waitlist').getByRole('heading', {
-          name: pilotUrl ? 'Join the waitlist' : 'Request a free pilot',
-          exact: true,
-        })).toBeVisible();
+        await expect(page.locator('.waitlist').getByRole('heading', { name: 'Join the waitlist', exact: true })).toBeVisible();
+        const body = await page.locator('body').innerText();
+        expect(body).not.toMatch(OLD_WEB_OFFER);
+        for (const value of [pilotUrl, checkout].filter(Boolean)) expect(await page.content()).not.toContain(value);
       } else {
         await expectFlagOffHome(page);
         await expect(page.getByText(LEGAL_DISCLAIMER, { exact: true })).toBeVisible();
@@ -53,11 +44,10 @@ for (const { name, enabled, pilotUrl, checkout } of states) {
       expect(response?.status()).toBe(enabled ? 200 : 404);
       if (enabled) {
         const main = page.getByRole('main');
-        await expect(main.getByText(`${price}/year (${pricing.currency})`, { exact: true })).toBeVisible();
+        await expectGumroadTierLinks(main);
         await expect(main.getByText(AUTOMATED_TESTING_DISCLAIMER, { exact: true })).toBeVisible();
-        await expect(main.getByRole('link', { name: 'Request a pilot', exact: true })).toHaveAttribute('href', pilotTarget);
-        const payment = checkout ? `Subscribe — ${price}/year` : 'invoice on request';
-        await expect(main.getByRole('link', { name: payment, exact: true })).toHaveAttribute('href', checkout || pilotTarget);
+        expect(await main.innerText()).not.toMatch(OLD_WEB_OFFER);
+        for (const value of [pilotUrl, checkout].filter(Boolean)) expect(await page.content()).not.toContain(value);
       }
       await expectNoSeriousViolations(page, `${name} pricing`);
       await page.screenshot({ path: `go-live-preview/${name}-pricing.png`, fullPage: true });

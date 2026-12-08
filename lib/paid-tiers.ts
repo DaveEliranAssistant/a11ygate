@@ -1,6 +1,9 @@
 import tiersConfig from '@/config/pricing-tiers.json';
 import { isPlaceholder, type Tier, type TiersConfig } from '@/packages/cli/src/license-config';
 
+/** One line for the free tier, shared by the home section and /pricing. */
+export const FREE_TIER_TEXT = 'the A11yGate CLI and the web checker stay free.';
+
 export type DisplayTier = {
   id: string;
   name: string;
