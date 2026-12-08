@@ -22,12 +22,12 @@ The real Gumroad products are filled in (Full report: product `L6clEPfSDNShq_ani
 "enforcementEnabled": true
 ```
 
-Enforcement is on only when every product id and checkout URL is real (no `REPLACE…` placeholder, `isConfigured()`) **and** `enforcementEnabled` is the boolean `true` (`isEnforced()` in `packages/cli/src/license-config.ts`). With enforcement on, `a11ygate report pdf` and `a11ygate evidence pack` need a Full report or Pro license, and `a11ygate ci --projects` and `a11ygate trend` need a Pro license. The CLI's other commands and the web checker stay free. Setting `enforcementEnabled` back to `false` (then `npm run cli:build`) turns every gated command free again: gated commands then read no file and make no network request.
+Enforcement is on only when every product id and checkout URL is real (no `REPLACE…` placeholder, `isConfigured()`) **and** `enforcementEnabled` is the boolean `true` (`isEnforced()` in `packages/cli/src/license-config.ts`). With enforcement on, `a11ygate report pdf` and `a11ygate evidence pack` need a Full report or Pro license, and `a11ygate ci --projects` and `a11ygate trend` need a Pro license. The CLI's other commands and the web checker stay free. Setting `enforcementEnabled` back to `false` (then `npm run cli:build`) turns every gated command free again: the license check then reads no license file and makes no network request (the commands still read their own inputs as usual).
 
 Both prerequisites below were met on 2026-12-08:
 
 1. the "License key" block is added on **both** Gumroad products (product → Content → Insert → License key; on 2026-12-08 both public product pages reported `is_licensed: true`, read from the public pages), and
-2. one real key (a Pro test purchase by the owner) was verified with `a11ygate license activate <key>` (result: "Activated Pro license", masked key) and `a11ygate license status` (Tier: Pro, Subscription: active).
+2. one real key (a Pro test purchase by the owner) was verified on 2026-12-08 20:46 UTC with the repository build of the CLI (main `941c18b`): `a11ygate license activate <key>` printed "Activated Pro license ****BE54" (exit 0) and `a11ygate license status` printed "License: ****BE54 (stored)", "Tier: Pro", "Subscription: active" (exit 0). `activate` tries the Full report product first, then Pro, so the key validated against the Pro product (`sgxicw`). Only the last four characters of the key are recorded here.
 
 This is a repository config value, not an environment variable. There is no environment variable that bypasses enforcement once it is on.
 
