@@ -105,7 +105,7 @@ A11yGate is an automated regression gate. It does not do a manual accessibility 
 
 ## Pilot
 
-A11yGate is offered as a free 21-day pilot ($0, no payment details collected), followed by an optional $990 per year subscription by explicit written acceptance. Price and pilot length come from [`config/pricing.json`](config/pricing.json). The public price and pilot offer on the web app stay off until the owner sets `A11YGATE_PRICING_ENABLED=1` ([billing setup](docs/billing-setup.md)).
+A11yGate is offered as a free 21-day pilot ($0, no payment details collected), followed by an optional $990 per year subscription by explicit written acceptance. Price and pilot length come from [`config/pricing.json`](config/pricing.json). The web app does not show this pilot offer. With `A11YGATE_PRICING_ENABLED=1` it shows the license tiers from [`config/pricing-tiers.json`](config/pricing-tiers.json) instead: Free, Full report ($19 one-time) and Pro ($9 per month) ([billing setup](docs/billing-setup.md)).
 
 The pilot path uses existing CLI commands: `a11ygate prospect --from <scan-dir>` (prospect summary), `a11ygate init --pilot` (starter files and success criteria for GitHub, GitLab, Azure DevOps or Jenkins), `a11ygate scan`, `a11ygate baseline create`, `a11ygate evidence pack` and `a11ygate pilot report` (pilot results and a draft quote). [`tests/pilot-funnel.test.ts`](tests/pilot-funnel.test.ts) runs the whole path offline on fixtures. No command sends anything to a prospect or customer.
 
