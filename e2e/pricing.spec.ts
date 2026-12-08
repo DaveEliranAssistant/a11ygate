@@ -62,10 +62,15 @@ for (const mode of ['no-checkout-env', 'old-checkout-env'] as const) {
       await expect(main.getByText('$9 per month', { exact: true })).toBeVisible();
       await expect(main.getByText('Covers: a11ygate report pdf, a11ygate evidence pack.', { exact: true })).toBeVisible();
       await expect(main.getByText('Covers: everything in Full report, a11ygate ci --projects, a11ygate trend.', { exact: true })).toBeVisible();
-      // enforcementEnabled is false: the page says so and promises no key delivery (judge RERUN).
+      // The wording follows enforcementEnabled in the real config; neither state promises key delivery (judge RERUN).
       await expect(main).toContainText('Each paid tier lists the CLI commands it covers.');
-      await expect(main).toContainText('License checks are not switched on yet, so these commands currently run without a key.');
-      await expect(main).toContainText('Once they are, a paid command needs a license key from Gumroad.');
+      if (tiersConfig.enforcementEnabled === true) {
+        await expect(main).toContainText('A paid command needs a license key from Gumroad.');
+        await expect(main).not.toContainText('not switched on yet');
+      } else {
+        await expect(main).toContainText('License checks are not switched on yet, so these commands currently run without a key.');
+        await expect(main).toContainText('Once they are, a paid command needs a license key from Gumroad.');
+      }
       expect(await main.innerText()).not.toMatch(/by email|e-mail|you receive a license|you will receive|after checkout|\bunlock/i);
       const full = main.getByRole('link', { name: 'Buy Full report ($19 one-time)', exact: true });
       const pro = main.getByRole('link', { name: 'Buy Pro ($9 per month)', exact: true });

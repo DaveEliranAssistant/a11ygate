@@ -47,12 +47,17 @@ describe('/pricing route and the A11YGATE_PRICING_ENABLED flag (A11Y-R99)', () =
     expect(html).toContain('The CLI and the web checker stay free.');
     expect(html).toContain('Covers: a11ygate report pdf, a11ygate evidence pack.');
     expect(html).toContain('Covers: everything in Full report, a11ygate ci --projects, a11ygate trend.');
-    // Judge RERUN: enforcementEnabled is false, so the page must not claim a purchase unlocks anything today
-    // and must not promise how or when a key is delivered.
-    expect(TIERS_CONFIG.enforcementEnabled).toBe(false);
+    // Judge RERUN: while enforcementEnabled is false the page must not claim a purchase unlocks anything today;
+    // in either state it must not promise how or when a key is delivered. The expected wording follows the real config.
     expect(html).toContain('Each paid tier lists the CLI commands it covers.');
-    expect(html).toContain('License checks are not switched on yet, so these commands currently run without a key.');
-    expect(html).toContain('Once they are, a paid command needs a license key from Gumroad.');
+    if (TIERS_CONFIG.enforcementEnabled === true) {
+      expect(html).toContain('A paid command needs a license key from Gumroad.');
+      expect(html).not.toContain('not switched on yet');
+      expect(html).not.toContain('run without a key');
+    } else {
+      expect(html).toContain('License checks are not switched on yet, so these commands currently run without a key.');
+      expect(html).toContain('Once they are, a paid command needs a license key from Gumroad.');
+    }
     expect(html).not.toMatch(/by email|e-mail|you receive a license|you will receive|after checkout|instantly|\bunlock/i);
     // The old $990/yr plan, pilot and invoice fallback are gone (A11Y-R99 web offer).
     expect(html).not.toMatch(/990|per year|\/year|yearly|21-day|pilot|invoice/i);
@@ -73,7 +78,8 @@ describe('/pricing route and the A11YGATE_PRICING_ENABLED flag (A11Y-R99)', () =
 
   it('licenseChecksOn follows enforcementEnabled in config/pricing-tiers.json', async () => {
     const { licenseChecksOn } = await import('@/lib/paid-tiers');
-    expect(licenseChecksOn()).toBe(false);
+    expect(licenseChecksOn()).toBe(TIERS_CONFIG.enforcementEnabled === true);
+    expect(licenseChecksOn({ ...TIERS_CONFIG, enforcementEnabled: false })).toBe(false);
     expect(licenseChecksOn({ ...TIERS_CONFIG, enforcementEnabled: true })).toBe(true);
   });
 
