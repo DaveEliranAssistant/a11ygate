@@ -13,16 +13,16 @@ Nothing below is done by the code. Each item is a decision or an account action 
 Payments and pricing (A11Y-R63, [billing setup](../billing-setup.md)):
 
 - [ ] Choose the payment provider, or decide to sell by invoice only.
-- [ ] Create the payment-provider account and the $990/yr product (skip when selling by invoice only).
+- [ ] Create the payment-provider account and the $990/yr product (skip when selling by invoice only). This yearly product is only for the CLI pilot quote; the web offer on `/` and `/pricing` is the two Gumroad tiers in [billing setup](../billing-setup.md).
 - [ ] Tax, VAT and invoicing setup (Israeli business registration) before the first invoice.
-- [ ] Set `A11YGATE_CHECKOUT_URL` (an `https:` URL without credentials) in the Vercel environment for the web app (`/pricing`), and also in the shell environment where you run `a11ygate pilot report`, which reads it at run time for the quote. Leave it unset in either place to show “invoice on request” there.
-- [ ] Set `A11YGATE_PRICING_ENABLED=1` in the Vercel environment when the public price should appear. Off by default: `/pricing` returns 404 and the home page shows no price.
+- [ ] For CLI quotes only: set `A11YGATE_CHECKOUT_URL` (an `https:` URL without credentials) to the yearly checkout link in the shell environment where you run `a11ygate pilot report`, which reads it at run time for the quote, and in any CI job that runs that command. It no longer changes `/` or `/pricing`. Leave it unset in either place to show “invoice on request” there.
+- [ ] Follow the order in [billing setup](../billing-setup.md): first confirm that "License key" is added on **both** Gumroad products (the public product page JSON reports `is_licensed: true`), and only then set `A11YGATE_PRICING_ENABLED=1` in the Vercel environment. The flag shows the two Gumroad tiers on `/` and `/pricing`. Off by default: `/pricing` returns 404 and the home page shows no price.
 
 Pilot requests and the public offer (A11Y-R64):
 
-- [ ] Decide where pilot requests go: set `A11YGATE_PILOT_REQUEST_URL` to an `https:` URL or a `mailto:` address, or leave it unset to collect requests through the landing page form and read the waitlist database with the command below.
-- [ ] Approve turning `A11YGATE_PRICING_ENABLED` on in production (this also shows the pilot offer on the home page).
-- [ ] List pilot requests using the production database connection string as `DATABASE_URL` and run `npm run --silent pilot-requests -- --i-am-the-owner` as described under [List pilot requests (Eliran only)](#list-pilot-requests-eliran-only).
+- [ ] Decide how you take pilot requests. The web pages no longer have a pilot-request form or button: the home page form is the ordinary waitlist and saves rows with the `landing` source. `A11YGATE_PILOT_REQUEST_URL` is not used by `/` or `/pricing`. To follow up on signups, read the waitlist database yourself; the export below does not include `landing` rows.
+- [ ] Approve turning `A11YGATE_PRICING_ENABLED` on in production (this shows the two Gumroad tiers on `/` and `/pricing`, not the yearly pilot offer).
+- [ ] List pilot requests using the production database connection string as `DATABASE_URL` and run `npm run --silent pilot-requests -- --i-am-the-owner` as described under [List pilot requests (Eliran only)](#list-pilot-requests-eliran-only). It lists only `pilot-request` rows, which the web pages no longer create; it does not list waitlist (`landing`) rows.
 
 CI starters (A11Y-R65): no separate decision.
 
@@ -65,9 +65,9 @@ Pilot bundle and npm release:
 
 **ELIRAN-ONLY.** Set Vercel environment variables and deploy only after reviewing the intended state. Before each step, set the proposed combination in your local shell and run the preflight. Correct any errors before making the Vercel change. The preflight reads the three settings from your shell and shows the web offer and the quote payment line with destination details redacted. Keep checkout unset through the first two steps.
 
-1. [ ] **CTA destination first.** Run `npm run go-live:preflight`, then set `A11YGATE_PILOT_REQUEST_URL` to an HTTPS link without credentials or a `mailto:` address. Leave it unset to keep pilot requests on the landing page waitlist form.
-2. [ ] **Pricing flag second.** Run `npm run go-live:preflight`, then set `A11YGATE_PRICING_ENABLED` to `1` to show the home offer and open `/pricing` with the invoice button.
-3. [ ] **Checkout last.** Run `npm run go-live:preflight`, then set `A11YGATE_CHECKOUT_URL` to the HTTPS checkout link without credentials. Leave it unset for invoice-only billing. The quote uses the checkout setting from the shell that runs the CLI.
+1. [ ] **Pilot URL (optional).** Run `npm run go-live:preflight`. `A11YGATE_PILOT_REQUEST_URL` no longer changes `/` or `/pricing`; leave it unset.
+2. [ ] **Pricing flag second.** First confirm that "License key" is added on **both** Gumroad products (Edit → Content → Insert → License key; the public product page JSON reports `is_licensed: true`). A real purchase test is optional. Then run `npm run go-live:preflight` and set `A11YGATE_PRICING_ENABLED` to `1`. For what `/` and `/pricing` show, see [billing setup](../billing-setup.md).
+3. [ ] **Checkout last.** Run `npm run go-live:preflight`, then set `A11YGATE_CHECKOUT_URL` to the HTTPS checkout link without credentials. Leave it unset for invoice-only billing. This only affects CLI quotes and no longer changes `/` or `/pricing`. The quote uses the checkout setting from the shell that runs the CLI.
 
 - [ ] Set the Vercel environment variables and deploy after reviewing the intended state and running preflight for each step above.
 
@@ -84,6 +84,8 @@ npm run --silent pilot-requests -- --i-am-the-owner
 The script reads only rows tagged `pilot-request` and prints CSV to stdout, newest first. The CSV contains contact information. Keep it out of the repository and review it privately.
 
 Each email keeps the source from its first submission. If someone joined the waitlist before requesting a pilot with the same email, the original row keeps its `landing` source and won't appear in this export.
+
+The web pages no longer send pilot requests, so new home page signups are saved as `landing` rows and do not appear in this export.
 
 ## Per-pilot steps
 
@@ -164,7 +166,7 @@ This writes `pilot-results.html/.pdf` and `quote.html/.pdf` to `pilot-report/`. 
 
 ### 9. Checkout link or invoice
 
-- `a11ygate pilot report` reads `A11YGATE_CHECKOUT_URL` from the environment where it runs (for example `A11YGATE_CHECKOUT_URL=https://… a11ygate pilot report …`). The Vercel setting only configures the web app. With a valid `https:` value, the quote shows that link on the payment line.
+- `a11ygate pilot report` reads `A11YGATE_CHECKOUT_URL` from the environment where it runs (for example `A11YGATE_CHECKOUT_URL=https://… a11ygate pilot report …`). A Vercel value does not reach the quote and no longer changes `/` or `/pricing`. With a valid `https:` value, the quote shows that link on the payment line.
 - Without it, the quote reads “invoice on request”: issue the invoice yourself after written acceptance. Nothing bills automatically.
 
 If the customer does not convert, follow the end-of-pilot steps in the [kickoff checklist](kickoff-checklist.md): delete scan outputs per the agreed retention period and revoke repository and CI access.

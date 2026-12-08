@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import { annualPrice } from '@/lib/billing';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { blockNetwork } from './network-guard';
 
@@ -37,11 +36,6 @@ it.each([
   ['A11YGATE_CHECKOUT_URL', 'http://checkout.example.test/token'],
   ['A11YGATE_CHECKOUT_URL', 'https://user:password@checkout.example.test/buy'],
   ['A11YGATE_CHECKOUT_URL', 'javascript:alert(1)'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'http://forms.example.test/pilot'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'https://user:password@forms.example.test/pilot'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'javascript:alert(1)'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'mailto:?subject=pilot'],
-  ['A11YGATE_PILOT_REQUEST_URL', '/relative/path'],
   ['A11YGATE_PRICING_ENABLED', 'yes'],
 ])('returns an error for invalid %s (%s) even when the offer is off', (key, value) => {
   const result = run({ [key]: value });
@@ -50,30 +44,61 @@ it.each([
   expect(result.stdout + result.stderr).not.toContain(value);
 });
 
+// A11Y-R99 judge RERUN: the web pages no longer use A11YGATE_PILOT_REQUEST_URL, so an invalid value is a note, not a failure.
+it.each([
+  'http://forms.example.test/pilot',
+  'https://user:password@forms.example.test/pilot',
+  'javascript:alert(1)',
+  'mailto:?subject=pilot',
+  '/relative/path',
+])('only notes an invalid A11YGATE_PILOT_REQUEST_URL (%s) and still passes', (value) => {
+  for (const flag of ['', '1']) {
+    const result = run({ A11YGATE_PRICING_ENABLED: flag, A11YGATE_PILOT_REQUEST_URL: value });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('Note: A11YGATE_PILOT_REQUEST_URL');
+    expect(result.stderr).toContain('It no longer affects / or /pricing.');
+    expect(result.stderr).not.toContain('Error:');
+    expect(result.stdout + result.stderr).not.toContain(value);
+  }
+});
+
+it('still fails on an invalid A11YGATE_CHECKOUT_URL next to an invalid pilot URL', () => {
+  const result = run({ A11YGATE_CHECKOUT_URL: 'javascript:alert(1)', A11YGATE_PILOT_REQUEST_URL: '/relative/path' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Error: A11YGATE_CHECKOUT_URL');
+  expect(result.stderr).toContain('Note: A11YGATE_PILOT_REQUEST_URL');
+  expect(result.stderr).not.toContain('Error: A11YGATE_PILOT_REQUEST_URL');
+});
+
 it('describes today’s flag-off state with no shell values', () => {
   const result = run();
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('offer hidden');
   expect(result.stdout).toContain('404 (pricing disabled)');
   expect(result.stdout).toContain('invoice on request');
+  expect(result.stdout).not.toContain('$');
 });
 
-it('describes the enabled offer with the waitlist and invoice fallbacks', () => {
+const TIERS_LINE = 'Free; Full report $19 one-time → HTTPS (eliranbardavid.gumroad.com); Pro $9 per month → HTTPS (eliranbardavid.gumroad.com) (USD)';
+const OLD_OFFER = /990|per year|\/year|week pilot|Pilot request form|pilot CTA/i;
+
+it('describes the enabled offer as the tiers from config/pricing-tiers.json with the ordinary waitlist', () => {
   const result = run({ A11YGATE_PRICING_ENABLED: '1' });
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain(`${annualPrice} per year`);
-  expect(result.stdout).toContain('invoice on request → Waitlist form (/#waitlist-heading)');
-  expect(result.stdout).toContain('Pilot request form');
+  expect(result.stdout.split(TIERS_LINE)).toHaveLength(3); // Home offer and /pricing
+  expect(result.stdout).toMatch(/Home form\s*│\s*'Waitlist'/);
+  expect(result.stdout).not.toMatch(OLD_OFFER);
   expect(result.stdout).toContain('invoice on request');
 });
 
-it('describes the mailto CTA and invoice link without exposing the address or query', () => {
+it('accepts a mailto pilot URL without exposing it; the web offer no longer links to it', () => {
   const result = run({
     A11YGATE_PRICING_ENABLED: 'true',
     A11YGATE_PILOT_REQUEST_URL: 'mailto:private@example.test?subject=private-subject',
   });
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('invoice on request → mailto: (address redacted)');
+  expect(result.stdout).toContain(TIERS_LINE);
+  expect(result.stdout).not.toContain('mailto');
   expect(result.stdout + result.stderr).not.toContain('private');
 });
 
@@ -86,8 +111,9 @@ it.each(['true', 'false'])('describes HTTPS destinations and keeps the quote ind
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('Checkout link → HTTPS (checkout.example.test)');
   if (flag === 'true') {
-    expect(result.stdout).toContain('HTTPS (forms.example.test)');
-    expect(result.stdout).toContain(`Subscribe — ${annualPrice}/year → HTTPS (checkout.example.test)`);
+    expect(result.stdout).toContain(TIERS_LINE);
+    expect(result.stdout).not.toContain('forms.example.test');
+    expect(result.stdout).not.toMatch(OLD_OFFER);
   } else {
     expect(result.stdout).toContain('offer hidden');
     expect(result.stdout).toContain('404 (pricing disabled)');
@@ -119,7 +145,7 @@ it('denies the preflight pricing read when config is outside the allowlist', () 
   expect(result.status, result.stderr).toBe(1);
   expect(result.stderr).toContain('ERR_ACCESS_DENIED');
   expect(result.stderr).toContain('FileSystemRead');
-  expect(result.stderr).toContain('pricing.json');
+  expect(result.stderr).toContain('pricing-tiers.json');
 });
 
 it('makes no network calls with both HTTPS destinations configured', async () => {

@@ -26,7 +26,7 @@ Enforcement is on only when every product id and checkout URL is real (no `REPLA
 
 The owner flips `enforcementEnabled` to `true` (then `npm run cli:build`) **only after**:
 
-1. enabling "Generate a unique license key per sale" on **both** Gumroad products (product → Content → license key; as of 2026-12-05 both public product pages report `is_licensed: false`, so buyers would receive no key), and
+1. enabling "Generate a unique license key per sale" on **both** Gumroad products (product → Content → license key; on 2026-12-08 both public product pages reported `is_licensed: true`, read from the public pages), and
 2. verifying one real key with `a11ygate license activate <key>` (and `a11ygate license status`).
 
 This is a repository config value, not an environment variable. There is no environment variable that bypasses enforcement once it is on.
