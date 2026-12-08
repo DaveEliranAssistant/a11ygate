@@ -1,18 +1,13 @@
 import { connection } from 'next/server';
-import { PilotOffer } from '@/components/PilotOffer';
+import { PricingTiers } from '@/components/PricingTiers';
 import { Workspace } from '@/components/Workspace';
-import { getPilotRequestUrl, isPricingEnabled, PILOT_REQUEST_HREF } from '@/lib/billing';
+import { isPricingEnabled } from '@/lib/billing';
 
 export default async function HomePage() {
-  // Read the pricing flag and pilot URL at request time, not at build time.
+  // Read the pricing flag at request time, not at build time.
   await connection();
   if (!isPricingEnabled()) return <Workspace />;
 
-  const pilotUrl = getPilotRequestUrl();
-  return (
-    <Workspace
-      offer={<PilotOffer pilotHref={pilotUrl ?? PILOT_REQUEST_HREF} />}
-      waitlistVariant={pilotUrl ? 'waitlist' : 'pilot'}
-    />
-  );
+  // A11Y-R99: the flag shows the paid tiers from config/pricing-tiers.json and the ordinary waitlist form.
+  return <Workspace offer={<PricingTiers />} />;
 }

@@ -79,7 +79,31 @@ async function renderOffer(pilotHref = '/#waitlist-heading'): Promise<string> {
 
 const visibleText = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&apos;/g, "'").replace(/\s+/g, ' ');
 
-describe('flag-gated pilot offer', () => {
+describe('flag-gated home pricing section (A11Y-R99)', () => {
+  it('renders Free, Full report and Pro from config/pricing-tiers.json with the disclaimer and no old offer', async () => {
+    const { PricingTiers } = await import('@/components/PricingTiers');
+    const html = renderToStaticMarkup(createElement(PricingTiers));
+    const text = visibleText(html);
+    expect(text).toContain('Free: the A11yGate CLI and the web checker stay free.');
+    expect(text).toContain('Full report: $19 one-time.');
+    expect(text).toContain('Pro: $9 per month.');
+    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/fxxzo" rel="noopener"');
+    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/sgxicw" rel="noopener"');
+    expect(text).toContain(AUTOMATED_TESTING_DISCLAIMER);
+    expect(text).not.toMatch(/990|per year|21-day|pilot|invoice/i);
+    expect(text.match(BANNED_CLAIMS)?.[0]).toBeUndefined();
+  });
+
+  it('is what app/page.tsx renders; the old pilot offer is no longer wired to the home page', () => {
+    const page = read('../app/page.tsx');
+    expect(page).toContain('offer={<PricingTiers />}');
+    expect(page).not.toMatch(/PilotOffer|waitlistVariant|pilot/i);
+  });
+});
+
+// The PilotOffer component is kept in the tree (unused by / and /pricing since A11Y-R99, not deleted in that change);
+// these tests keep it correct in case it is wired up again.
+describe('legacy PilotOffer component (not rendered on / or /pricing)', () => {
   afterEach(() => {
     vi.doUnmock('@/config/pricing.json');
     vi.resetModules();

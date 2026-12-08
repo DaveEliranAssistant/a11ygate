@@ -41,8 +41,46 @@ describe('/pricing route and the A11YGATE_PRICING_ENABLED flag (A11Y-R99)', () =
     }
     expect(html).toContain('$19 one-time');
     expect(html).toContain('$9 per month');
+    expect(html).toContain('<a href="https://eliranbardavid.gumroad.com/l/fxxzo" rel="noopener">Buy Full report ($19 one-time)</a>');
+    expect(html).toContain('<a href="https://eliranbardavid.gumroad.com/l/sgxicw" rel="noopener">Buy Pro ($9 per month)</a>');
+    expect(html).toContain('<h3>Free</h3>');
+    expect(html).toContain('The CLI and the web checker stay free.');
+    expect(html).toContain('Covers: a11ygate report pdf, a11ygate evidence pack.');
+    expect(html).toContain('Covers: everything in Full report, a11ygate ci --projects, a11ygate trend.');
+    // Judge RERUN: while enforcementEnabled is false the page must not claim a purchase unlocks anything today;
+    // in either state it must not promise how or when a key is delivered. The expected wording follows the real config.
+    expect(html).toContain('Each paid tier lists the CLI commands it covers.');
+    if (TIERS_CONFIG.enforcementEnabled === true) {
+      expect(html).toContain('A paid command needs a license key from Gumroad.');
+      expect(html).not.toContain('not switched on yet');
+      expect(html).not.toContain('run without a key');
+    } else {
+      expect(html).toContain('License checks are not switched on yet, so these commands currently run without a key.');
+      expect(html).toContain('Once they are, a paid command needs a license key from Gumroad.');
+    }
+    expect(html).not.toMatch(/by email|e-mail|you receive a license|you will receive|after checkout|instantly|\bunlock/i);
+    // The old $990/yr plan, pilot and invoice fallback are gone (A11Y-R99 web offer).
+    expect(html).not.toMatch(/990|per year|\/year|yearly|21-day|pilot|invoice/i);
     expect(html).toContain(AUTOMATED_TESTING_DISCLAIMER);
     expect(html).not.toMatch(/\bcompliant\b|\bcertified\b|\bguarantee|\bconformant\b/i);
+  });
+
+  it('PaidTiers drops the "not switched on yet" sentence once license checks are on', async () => {
+    const { PaidTiers } = await import('@/components/PaidTiers');
+    const on = renderToStaticMarkup(PaidTiers({ checksOn: true }));
+    expect(on).toContain('A paid command needs a license key from Gumroad.');
+    expect(on).not.toContain('not switched on yet');
+    expect(on).not.toContain('run without a key');
+    expect(on).not.toMatch(/by email|e-mail|you receive a license|after checkout|\bunlock/i);
+    const off = renderToStaticMarkup(PaidTiers({ checksOn: false }));
+    expect(off).toContain('License checks are not switched on yet, so these commands currently run without a key.');
+  });
+
+  it('licenseChecksOn follows enforcementEnabled in config/pricing-tiers.json', async () => {
+    const { licenseChecksOn } = await import('@/lib/paid-tiers');
+    expect(licenseChecksOn()).toBe(TIERS_CONFIG.enforcementEnabled === true);
+    expect(licenseChecksOn({ ...TIERS_CONFIG, enforcementEnabled: false })).toBe(false);
+    expect(licenseChecksOn({ ...TIERS_CONFIG, enforcementEnabled: true })).toBe(true);
   });
 
   it('the env stub is restored after each test', async () => {
