@@ -43,7 +43,10 @@ export default function PrivacyPage() {
           <li>Scan files are not uploaded.</li>
           <li>There is no advertising and no personal profile of visitors.</li>
           <li>A11yGate does not set cookies.</li>
-          <li>There is no payment.</li>
+          <li>
+            A11yGate does not take payments or store card details. The optional paid tiers are sold
+            through Gumroad, which is the merchant and handles the payment data.
+          </li>
         </ul>
       </section>
       <section aria-labelledby="analytics-heading">
