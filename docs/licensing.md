@@ -98,7 +98,9 @@ is not taken and nothing is written (same as a lock timeout: a refresh is judged
 `deactivate` exits 2). A temp file left by a crash is harmless (never read) and may be deleted. A writer retries for up to 5 seconds (`LICENSE_LOCK_WAIT_MS`).
 A held lock is never taken over by age: it is taken over only when it was written on this host and its process
 id is no longer running (a crashed process). A lock from another host (a config dir shared over the network) or
-from a live process is never taken over, however old. Only a lock whose content cannot be read as
+from a live process is never taken over, however old. The hostname is read as everything after the third
+space of the token (only the trailing newline is dropped), so a hostname containing spaces or non-ASCII
+characters still parses and is compared exactly. Only a lock whose content cannot be read as
 `pid time nonce hostname` is taken over once it is older than 60 seconds (`LICENSE_LOCK_STALE_MS`). Because
 of the atomic publish no current a11ygate writer ever creates such a file, so this rule only clears foreign,
 corrupt or pre-release leftovers and can never remove a lock whose creator is still running. Stale-lock recovery is serialized by a second `O_EXCL` file next to the

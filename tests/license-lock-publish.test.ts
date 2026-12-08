@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as license from '@/packages/cli/src/license';
 import {
   LICENSE_LOCK_STALE_MS, licenseCacheFile, licenseLockFile, readLicenseCache, writeLicenseCache,
   writeLicenseCacheIfUnchanged, type LicenseCache,
@@ -202,6 +203,105 @@ describe('license lock publish (A11Y-R99)', () => {
     expect(await writeLicenseCacheIfUnchanged(record({ valid: false }), await readFile(licenseCacheFile({ env }), 'utf8'), { env, lockWaitMs: 200 })).toBe(false);
     expect(await readLicenseCache({ env })).toMatchObject({ valid: true });
   });
+
+  // Codex round 2 on aecdcf6: a hostname with spaces made a live token unparseable (4 space-separated fields
+  // expected), so a paused live holder's aged lock was removed by age-based recovery and a stale refresh
+  // overwrote the refund. The hostname is now parsed as the token remainder.
+  for (const host of ['local test host', 'local  test   host', 'hôte  local ünïcode']) {
+    describe(`with os.hostname() = ${JSON.stringify(host)}`, () => {
+      beforeEach(() => { vi.spyOn(os, 'hostname').mockReturnValue(host); });
+      afterEach(() => { vi.restoreAllMocks(); });
+
+      it('a live (aged) refresh holder paused after stillHeld() keeps its lock; the refund stands', async () => {
+        const lock = licenseLockFile({ env });
+        const cache = licenseCacheFile({ env });
+        await writeLicenseCache(record(), { env });
+        const raw0 = await readFile(cache, 'utf8');
+
+        // H: 503 refresh writer. Its lock is aged past LICENSE_LOCK_STALE_MS (a long pause); it passes its compare
+        // and stillHeld(), then pauses right before its cache rename.
+        const hRename = gate();
+        let hRenamePending = true;
+        hooks.beforeRename = async (_from, to) => {
+          if (to === cache && hRenamePending) { hRenamePending = false; await hRename.pause(); }
+        };
+        let hLock = '';
+        const h = writeLicenseCacheIfUnchanged(record({ lastAttemptAt: new Date().toISOString() }), raw0, {
+          env, afterLockFilePublished: async (file, token) => {
+            if (file === lock && !hLock) { hLock = token; await utimes(lock, aged(), aged()); }
+          },
+        });
+        await hRename.hit;
+        expect(hLock).toBe(`${process.pid} ${hLock.split(' ')[1]} ${hLock.split(' ')[2]} ${host}\n`);
+
+        // H's live lock must never be unlinked while H is paused (only H's own release afterwards).
+        let hPaused = true;
+        let liveLockUnlinkedWhilePaused = 0;
+        hooks.beforeUnlink = async file => {
+          if (file === lock && hPaused && (await readFile(lock, 'utf8').catch(() => '')) === hLock) liveLockUnlinkedWhilePaused += 1;
+        };
+
+        // W: refund writer, retrying its compare-and-swap against the bytes on disk.
+        const w = (async () => {
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const current = await readFile(cache, 'utf8');
+            const revoked = { ...JSON.parse(current), valid: false, invalidReason: 'this purchase was refunded' } as LicenseCache;
+            if (await writeLicenseCacheIfUnchanged(revoked, current, { env, lockWaitMs: 5_000 })) return true;
+          }
+          return false;
+        })();
+        await new Promise(resolve => setTimeout(resolve, 300)); // give W time to (wrongly) recover H's lock
+        const lockWhileHPaused = await readFile(lock, 'utf8').catch(() => undefined);
+
+        hPaused = false;
+        hRename.open();
+        const hResult = await h;
+        expect(await w).toBe(true);
+
+        // The refund stands (aecdcf6: W removed H's aged lock, wrote valid:false, then H renamed over it).
+        expect(await readLicenseCache({ env })).toMatchObject({ valid: false, invalidReason: 'this purchase was refunded' });
+        expect(lockWhileHPaused).toBe(hLock);
+        expect(liveLockUnlinkedWhilePaused).toBe(0);
+        expect(hResult).toBe(true);
+        expect(existsSync(lock)).toBe(false);
+        expect((await readdir(path.dirname(lock))).filter(name => /\.(recover|tmp)\./.test(name))).toEqual([]);
+      }, 30_000);
+
+      it('parseLockToken reads the hostname as the token remainder (only the trailing newline is dropped)', () => {
+        const token = `${process.pid} ${new Date().toISOString()} 0f8e-nonce ${host}\n`;
+        expect(license.parseLockToken(token)).toMatchObject({ pid: process.pid, nonce: '0f8e-nonce', hostname: host });
+        expect(license.parseLockToken(`${process.pid} ${new Date().toISOString()} nonce ${host} \n`)?.hostname).toBe(`${host} `);
+        expect(license.parseLockToken('')).toBeUndefined();
+        expect(license.parseLockToken(`0 ${new Date().toISOString()} nonce ${host}\n`)).toBeUndefined();
+        expect(license.parseLockToken(`x ${new Date().toISOString()} nonce ${host}\n`)).toBeUndefined();
+        expect(license.parseLockToken(`${process.pid} yesterday nonce ${host}\n`)).toBeUndefined();
+      });
+
+      it('a dead same-host pid is still recovered; a dead pid from another (spaced) host never is', async () => {
+        const lock = licenseLockFile({ env });
+        await mkdir(path.dirname(lock), { recursive: true });
+        for (const other of [`${host} other`, host.split(' ')[0], `${host} `, ` ${host}`]) {
+          const foreign = `${await deadPid()} ${new Date().toISOString()} nonce ${other}\n`;
+          await writeFile(lock, foreign, { mode: 0o600 });
+          expect(await writeLicenseCacheIfUnchanged(record(), undefined, { env, lockWaitMs: 200 })).toBe(false);
+          expect(await readFile(lock, 'utf8')).toBe(foreign);
+        }
+        // Live pid on this host (however old): never recovered.
+        const live = `${process.pid} ${new Date().toISOString()} nonce ${host}\n`;
+        await writeFile(lock, live, { mode: 0o600 });
+        await utimes(lock, aged(), aged());
+        expect(await writeLicenseCacheIfUnchanged(record(), undefined, { env, lockWaitMs: 200 })).toBe(false);
+        expect(await readFile(lock, 'utf8')).toBe(live);
+        expect(existsSync(licenseCacheFile({ env }))).toBe(false);
+
+        await writeFile(lock, `${await deadPid()} ${new Date().toISOString()} nonce ${host}\n`, { mode: 0o600 });
+        expect(await writeLicenseCacheIfUnchanged(record(), undefined, { env, lockWaitMs: 2_000 })).toBe(true);
+        expect(await readLicenseCache({ env })).toMatchObject({ key: KEY, valid: true });
+        expect(existsSync(lock)).toBe(false);
+        expect((await readdir(path.dirname(lock))).filter(name => /\.(recover|tmp)\./.test(name))).toEqual([]);
+      }, 30_000);
+    });
+  }
 
   it('fails safe without writing when the filesystem does not support hard links (EPERM/ENOTSUP/ENOSYS)', async () => {
     for (const code of ['EPERM', 'ENOTSUP', 'ENOSYS']) {

@@ -12236,6 +12236,14 @@ function pidAlive(pid) {
     return error?.code !== "ESRCH";
   }
 }
+function parseLockToken(content) {
+  const match = /^([1-9]\d*) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) (\S+) ([\s\S]*)$/.exec(content);
+  if (!match) return void 0;
+  const pid = Number(match[1]);
+  if (!Number.isSafeInteger(pid)) return void 0;
+  const rest = match[4];
+  return { pid, time: match[2], nonce: match[3], hostname: rest.endsWith("\n") ? rest.slice(0, -1) : rest };
+}
 async function judgeStaleLock(file) {
   let handle;
   try {
@@ -12245,10 +12253,9 @@ async function judgeStaleLock(file) {
   }
   try {
     const [held, content] = await Promise.all([handle.stat(), handle.readFile("utf8")]);
-    const parts = content.trim().split(" ");
-    const pid = Number(parts[0]);
-    if (parts.length === 4 && Number.isInteger(pid) && pid > 0 && parts[3]) {
-      return parts[3] === os2.hostname() && !pidAlive(pid) ? { content, ino: held.ino } : void 0;
+    const parsed = parseLockToken(content);
+    if (parsed) {
+      return parsed.hostname === os2.hostname() && !pidAlive(parsed.pid) ? { content, ino: held.ino } : void 0;
     }
     return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? { content, ino: held.ino } : void 0;
   } finally {

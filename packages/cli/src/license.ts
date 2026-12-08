@@ -150,7 +150,8 @@ export const LICENSE_LOCK_STALE_MS = 60_000;
 
 /**
  * `<config dir>/a11ygate/license.json.lock`: published atomically with its complete content (temp file +
- * link, see publishExclusive), mode 0600, contents `pid time nonce hostname` (never the key).
+ * link, see publishExclusive), mode 0600, contents `pid time nonce hostname` (never the key; the hostname is
+ * the token remainder and may contain spaces, see parseLockToken).
  */
 export function licenseLockFile(deps: LicenseDeps = {}): string {
   return `${licenseCacheFile(deps)}.lock`;
@@ -165,6 +166,22 @@ function pidAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException)?.code !== 'ESRCH'; // EPERM: alive, owned by another user
   }
+}
+
+/**
+ * Parses a lock/claim token as written by lockToken(): `<pid> <ISO time> <nonce> <hostname>\n`. pid, time and
+ * nonce are strict (no spaces); the hostname is EVERYTHING after the third space, minus only the single trailing
+ * newline, because os.hostname() may itself contain spaces (or several in a row), other whitespace or non-ASCII
+ * characters. So a token written by this version always parses, whatever the hostname, and is then judged by pid liveness and
+ * exact hostname equality only, never by age. Undefined for anything else (foreign, corrupt, empty content).
+ */
+export function parseLockToken(content: string): { pid: number; time: string; nonce: string; hostname: string } | undefined {
+  const match = /^([1-9]\d*) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) (\S+) ([\s\S]*)$/.exec(content);
+  if (!match) return undefined;
+  const pid = Number(match[1]);
+  if (!Number.isSafeInteger(pid)) return undefined;
+  const rest = match[4];
+  return { pid, time: match[2], nonce: match[3], hostname: rest.endsWith('\n') ? rest.slice(0, -1) : rest };
 }
 
 /**
@@ -189,10 +206,9 @@ async function judgeStaleLock(file: string): Promise<{ content: string; ino: num
   }
   try {
     const [held, content] = await Promise.all([handle.stat(), handle.readFile('utf8')]);
-    const parts = content.trim().split(' ');
-    const pid = Number(parts[0]);
-    if (parts.length === 4 && Number.isInteger(pid) && pid > 0 && parts[3]) {
-      return parts[3] === os.hostname() && !pidAlive(pid) ? { content, ino: held.ino } : undefined;
+    const parsed = parseLockToken(content);
+    if (parsed) {
+      return parsed.hostname === os.hostname() && !pidAlive(parsed.pid) ? { content, ino: held.ino } : undefined;
     }
     return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? { content, ino: held.ino } : undefined;
   } finally {
