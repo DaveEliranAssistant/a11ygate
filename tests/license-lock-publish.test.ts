@@ -52,7 +52,19 @@ vi.mock('node:fs/promises', async importOriginal => {
 
 const DAY = 24 * 60 * 60 * 1000;
 const KEY = 'AAAA1111-BBBB2222-CCCC3333-REPT';
-const TOKEN = /^\d+ \S+ \S+ \S+\n$/;
+
+/**
+ * A complete token written by this process: `<pid> <ISO time> <nonce> <hostname>\n`, checked through the
+ * production parser so any real hostname (spaces, non-ASCII) is accepted, compared exactly to os.hostname().
+ */
+function expectCompleteToken(content: string | undefined): void {
+  expect(content).toBeTypeOf('string');
+  expect(content?.endsWith('\n')).toBe(true);
+  const parsed = license.parseLockToken(content as string);
+  expect(parsed).toMatchObject({ pid: process.pid, hostname: os.hostname() });
+  expect(parsed?.nonce).toMatch(/^\S+$/);
+  expect(content).toBe(`${parsed?.pid} ${parsed?.time} ${parsed?.nonce} ${parsed?.hostname}\n`);
+}
 
 function record(overrides: Partial<LicenseCache> = {}): LicenseCache {
   return {
@@ -157,7 +169,7 @@ describe('license lock publish (A11Y-R99)', () => {
     // Whatever B reports, a refund it persisted is never overwritten by the stale refresh.
     if (bResult) expect(await readLicenseCache({ env })).toMatchObject({ valid: false });
     // Current code: the lock was complete from the moment it was visible, nothing removed it, and B just waited.
-    expect(contentWhileCreating).toMatch(TOKEN);
+    expectCompleteToken(contentWhileCreating);
     expect(bReachedUnlink).toBe(false);
     expect(aResult).toBe(true);
     expect(existsSync(lock)).toBe(false);
@@ -181,9 +193,9 @@ describe('license lock publish (A11Y-R99)', () => {
     })).toBe(true);
 
     expect(seen.map(entry => entry.file)).toEqual(expect.arrayContaining([lock, expect.stringContaining('.recover.')]));
-    for (const entry of seen) expect(entry.content).toMatch(TOKEN);
+    for (const entry of seen) expectCompleteToken(entry.content);
     for (const { file, token } of published) {
-      expect(token).toMatch(TOKEN);
+      expectCompleteToken(token);
       expect(seen.find(entry => entry.file === file)?.content).toBe(token);
     }
     expect((await readdir(path.dirname(lock))).filter(name => /\.(recover|tmp)\./.test(name) || name.endsWith('.lock'))).toEqual([]);
@@ -212,7 +224,7 @@ describe('license lock publish (A11Y-R99)', () => {
       beforeEach(() => { vi.spyOn(os, 'hostname').mockReturnValue(host); });
       afterEach(() => { vi.restoreAllMocks(); });
 
-      it('a live (aged) refresh holder paused after stillHeld() keeps its lock; the refund stands', async () => {
+      for (const wDelayMs of [0, 250]) it(`a live (aged) refresh holder paused after stillHeld() keeps its lock; the refund stands (refund writer starts after ${wDelayMs} ms)`, async () => {
         const lock = licenseLockFile({ env });
         const cache = licenseCacheFile({ env });
         await writeLicenseCache(record(), { env });
@@ -241,16 +253,37 @@ describe('license lock publish (A11Y-R99)', () => {
           if (file === lock && hPaused && (await readFile(lock, 'utf8').catch(() => '')) === hLock) liveLockUnlinkedWhilePaused += 1;
         };
 
-        // W: refund writer, retrying its compare-and-swap against the bytes on disk.
+        // W: refund writer, retrying its compare-and-swap against the bytes on disk. Every attempt by W to publish
+        // the lock is observed through the link() step (H's own link happened before this spy was installed).
+        let wLockLinkEexist = 0;
+        const link = fsCore.link.bind(fsCore);
+        vi.spyOn(fsCore, 'link').mockImplementation(async (from, to) => {
+          try {
+            return await link(from, to);
+          } catch (error) {
+            if (String(to) === lock && (error as NodeJS.ErrnoException)?.code === 'EEXIST') wLockLinkEexist += 1;
+            throw error;
+          }
+        });
+        let wSettled = false;
         const w = (async () => {
+          await new Promise(resolve => setTimeout(resolve, wDelayMs)); // scheduling variant: W starts late
           for (let attempt = 0; attempt < 5; attempt += 1) {
             const current = await readFile(cache, 'utf8');
             const revoked = { ...JSON.parse(current), valid: false, invalidReason: 'this purchase was refunded' } as LicenseCache;
             if (await writeLicenseCacheIfUnchanged(revoked, current, { env, lockWaitMs: 5_000 })) return true;
           }
           return false;
-        })();
-        await new Promise(resolve => setTimeout(resolve, 300)); // give W time to (wrongly) recover H's lock
+        })().finally(() => { wSettled = true; });
+        // Synchronization point (no fixed sleep): H stays paused until W has provably attempted the aged live lock
+        // AND finished judging it, i.e. either W was refused the lock twice (its first EEXIST was judged, and any
+        // recovery ran, before the second attempt), or W already completed its write (aecdcf6: it removed H's lock
+        // and persisted the refund). Bounded: fails instead of hanging.
+        const syncDeadline = Date.now() + 15_000;
+        while (!wSettled && wLockLinkEexist < 2) {
+          if (Date.now() > syncDeadline) throw new Error('refund writer never attempted the lock');
+          await new Promise(resolve => setTimeout(resolve, 2));
+        }
         const lockWhileHPaused = await readFile(lock, 'utf8').catch(() => undefined);
 
         hPaused = false;
