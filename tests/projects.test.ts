@@ -12,10 +12,11 @@ import { createFingerprintBaseline } from '@/lib/scan/baseline';
 import { parseJenkinsJunit } from '@/lib/export-junit';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { blockNetwork } from './network-guard';
+import { ENFORCEMENT_OFF } from './license-fixture';
 
 const violation = { id: 'image-alt', impact: 'critical' as const, tags: ['wcag2a', 'wcag111'], help: 'Images must have alternative text', helpUrl: 'https://example.invalid/help', nodes: [{ target: ['img'], html: '<img src="fixture.png">' }] };
 const now = () => new Date('2026-11-14T00:00:00Z');
-const quiet = { stdout: () => {}, stderr: () => {}, env: { NODE_ENV: 'test' as const }, now };
+const quiet = { stdout: () => {}, stderr: () => {}, env: { NODE_ENV: 'test' as const }, now, license: ENFORCEMENT_OFF };
 async function fixture() {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'a11ygate-projects-'));
   await mkdir(path.join(cwd, 'configs'));

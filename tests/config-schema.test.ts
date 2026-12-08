@@ -163,6 +163,7 @@ describe('(c) schema covers every CLI option', () => {
     '--short': 'not a CLI option: argument to git symbolic-ref in evidence.ts', '-q': 'not a CLI option: argument to git symbolic-ref in evidence.ts',
     '--order': 'trend: per-run report ordering',
     '--debug': 'all commands: per-run diagnostics switch that prints stack traces',
+    '--if-licensed': 'evidence pack: per-run CI template switch (skip a locked paid pack with exit 0, A11Y-R99)',
     '--projects': 'multi-project ci: per-run projects file, validated by the separate projects schema',
     '--parallel': 'multi-project ci: per-run scheduling limit',
     '--status': 'review list: per-run filter', '--expired': 'review list: per-run filter', '--all-expired': 'review remove: per-run target',

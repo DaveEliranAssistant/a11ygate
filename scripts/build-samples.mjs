@@ -13,7 +13,7 @@
 // Nothing is fetched from anywhere except the local fixture server.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,18 +45,45 @@ const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-function runCli(args, cwd, now) {
+const NO_EXTERNAL_NETWORK = pathToFileURL(path.join(repoRoot, 'scripts/no-external-network.mjs')).href;
+const tiersConfig = JSON.parse(readFileSync(path.join(repoRoot, 'config/pricing-tiers.json'), 'utf8'));
+
+/** Private config dir (license cache) for the CLI steps of one build, next to the work dir. */
+const licenseHomeFor = (work) => `${work}-license`;
+
+/**
+ * A11Y-R99: the samples must build the same whether license enforcement is on or off, offline. Before every
+ * CLI step a Pro license record (fake key, the configured Pro product id) is written to a private config dir
+ * with verifiedAt = the step's "now" (the fixed clock when the step uses one), so a gated step (evidence
+ * pack, trend) is entitled from the cache and never verifies. Every step also preloads
+ * scripts/no-external-network.mjs: any non-localhost fetch (e.g. Gumroad) exits 97 instead of being sent.
+ * With enforcement off the record is ignored. The user's own license file and A11YGATE_LICENSE_KEY are never used.
+ */
+async function seedSampleLicense(licenseHome, now) {
+  const pro = tiersConfig.tiers.find((t) => t.id === 'pro');
+  const record = {
+    schemaVersion: 1, key: 'SAMPLE00-SAMPLE00-SAMPLE00-PRO0', productId: pro.gumroadProductId, tier: 'pro',
+    verifiedAt: now ?? new Date().toISOString(), valid: true, subscription: { cancelledAt: null, failedAt: null, endedAt: null },
+  };
+  await mkdir(path.join(licenseHome, 'a11ygate'), { recursive: true, mode: 0o700 });
+  await writeFile(path.join(licenseHome, 'a11ygate', 'license.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+}
+
+async function runCli(args, cwd, now) {
+  const licenseHome = licenseHomeFor(cwd);
+  await seedSampleLicense(licenseHome, now);
   return new Promise((resolve) => {
-    const nodeArgs = now ? ['--import', CLOCK] : [];
+    const nodeArgs = ['--import', NO_EXTERNAL_NETWORK, ...(now ? ['--import', CLOCK] : [])];
     execFile(process.execPath, [...nodeArgs, CLI, ...args], {
       cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, NO_COLOR: '1', A11YGATE_CHECKOUT_URL: '', A11YGATE_SAMPLES_NOW: now ?? '' },
+      env: { ...process.env, NO_COLOR: '1', A11YGATE_CHECKOUT_URL: '', A11YGATE_SAMPLES_NOW: now ?? '', XDG_CONFIG_HOME: licenseHome, A11YGATE_LICENSE_KEY: '' },
     }, (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : 2) : 0, stdout, stderr }));
   });
 }
 
 async function cli(args, cwd, expect, now) {
   const result = await runCli(args, cwd, now);
+  if (result.stderr.includes('A11YGATE_EXTERNAL_NETWORK_BLOCKED')) throw new Error(`a11ygate ${args.join(' ')} tried to reach the network (blocked):\n${result.stderr}`);
   if (result.code !== expect) throw new Error(`a11ygate ${args.join(' ')}: exit ${result.code}, expected ${expect}\n${result.stdout}\n${result.stderr}`);
   return result;
 }
@@ -300,6 +327,7 @@ export async function buildSamples({ outDir, epoch = DEFAULT_SOURCE_DATE_EPOCH, 
   } finally {
     await app.close();
     await rm(work, { recursive: true, force: true });
+    await rm(licenseHomeFor(work), { recursive: true, force: true });
   }
 }
 

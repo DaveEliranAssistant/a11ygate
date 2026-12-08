@@ -91,7 +91,7 @@ jobs:
       - run:
           name: 'A11yGate: evidence pack'
           when: always
-          command: npx --no-install a11ygate evidence pack --from "<< parameters.out-dir >>" --out "<< parameters.out-dir >>/a11ygate-evidence.zip" --commit "$CIRCLE_SHA1"
+          command: npx --no-install a11ygate evidence pack --from "<< parameters.out-dir >>" --out "<< parameters.out-dir >>/a11ygate-evidence.zip" --commit "$CIRCLE_SHA1" --if-licensed
 
       # store_test_results and store_artifacts run even when an earlier step failed (not on cancel/timeout).
       # JUnit results for the Tests tab and test insights.

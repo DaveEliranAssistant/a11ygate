@@ -29,6 +29,7 @@ Usage:
                        (see a11ygate evidence --help)
   a11ygate trend <dir-of-evidence-packs> [--out-dir <dir>]
                        (see a11ygate trend --help)
+  a11ygate license activate <key> | status | deactivate   Paid-tier license (see license --help)
 
 Options:
   -c, --current <file>         Current axe-core JSON. Repeat for more than one file.

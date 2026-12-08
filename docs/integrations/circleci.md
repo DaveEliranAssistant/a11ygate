@@ -54,7 +54,7 @@ To run a source build on your own machine without vendoring it, use `node /path/
 | Chromium | `npx --no-install playwright install --with-deps chromium` | [Playwright CI docs](https://playwright.dev/docs/ci) |
 | Start app | `when: condition: << parameters.start-command >>` → background `run`, then a `curl` wait loop | [configuration reference](https://circleci.com/docs/reference/configuration-reference/) |
 | Scan | `npx --no-install a11ygate scan "<url>" --crawl <n> --fail-on <policy> --format junit,sarif --out-dir <out-dir> [--baseline <file>]` | |
-| Evidence pack | `npx --no-install a11ygate evidence pack --from <out-dir> --out <out-dir>/a11ygate-evidence.zip --commit "$CIRCLE_SHA1"` with `when: always` | |
+| Evidence pack | `npx --no-install a11ygate evidence pack --from <out-dir> --out <out-dir>/a11ygate-evidence.zip --commit "$CIRCLE_SHA1" --if-licensed` with `when: always` | `--if-licensed`: once paid-tier enforcement is on, a machine without a Full report or Pro license skips the pack with a short note and exit 0, so a clean free scan never fails the job ([licensing](../licensing.md)). With a license, or while enforcement is off, the pack runs as before. |
 | JUnit | `store_test_results: path: <out-dir>/a11ygate-scan.junit.xml` | [configuration reference](https://circleci.com/docs/reference/configuration-reference/) |
 | Reports, SARIF, evidence | `store_artifacts: path: <out-dir>, destination: a11ygate` | [configuration reference](https://circleci.com/docs/reference/configuration-reference/) |
 

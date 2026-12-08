@@ -14,6 +14,7 @@ import { runEvidence } from '@/packages/cli/src/evidence';
 import { runScan } from '@/packages/cli/src/scan';
 import { minimalResult } from './helpers';
 import { blockNetwork } from './network-guard';
+import { seedProLicense } from './license-fixture';
 
 // Keys below were copied from Atlassian's published Bitbucket Pipelines configuration schema and docs:
 //   https://api.bitbucket.org/schemas/pipelines-configuration (definitions pipelines_configuration, step_base, step,
@@ -137,7 +138,7 @@ function runLine(cwd: string, env: Record<string, string>, pathPrefix = ''): Pro
   return new Promise((resolve, reject) => {
     const child = spawn(shell, ['-c', scanLine], {
       cwd, stdio: ['ignore', 'ignore', 'pipe'],
-      env: { ...process.env, PATH: `${pathPrefix}${process.env.PATH}`, npm_config_offline: 'true', npm_config_update_notifier: 'false', ...env },
+      env: { ...process.env, ...seedProLicense(cwd), PATH: `${pathPrefix}${process.env.PATH}`, npm_config_offline: 'true', npm_config_update_notifier: 'false', ...env },
     });
     let stderr = '';
     child.stderr.on('data', (d) => { stderr += String(d); });

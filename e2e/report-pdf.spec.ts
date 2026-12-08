@@ -11,6 +11,7 @@ import { AXE_TAGS } from '../lib/scan/report';
 import { pdfSourceHtml } from '../lib/scan/report-pdf';
 import { pdfInfo, rejoinLigatures } from '../tests/pdf-info';
 import { COMMIT, reportPdfFixture } from '../tests/report-pdf-fixture';
+import { seedProLicense } from '../tests/license-fixture';
 
 const run = promisify(execFile);
 const cli = path.resolve(__dirname, '../packages/cli/dist/cli.mjs');
@@ -24,7 +25,8 @@ test.describe('a11ygate report pdf', () => {
   let pages: string[];
 
   async function printReport(file: string) {
-    const env = { ...process.env };
+    // A seeded license keeps this independent of enforcementEnabled in config/pricing-tiers.json.
+    const env: NodeJS.ProcessEnv = { ...process.env, ...seedProLicense(dir) };
     delete env.FORCE_COLOR;
     const { stdout, stderr } = await run(process.execPath, [cli, 'report', 'pdf', '.', '-o', file, '--commit', COMMIT], {
       cwd: dir,

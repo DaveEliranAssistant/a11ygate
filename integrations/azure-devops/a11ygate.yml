@@ -59,7 +59,7 @@ steps:
     name: a11ygateScan
     displayName: 'A11yGate: scan (fail-on ${{ parameters.failOn }})'
 
-  - script: npx --no-install a11ygate evidence pack --from ${{ parameters.outDir }} --out ${{ parameters.outDir }}/a11ygate-evidence.zip --commit $(Build.SourceVersion)
+  - script: npx --no-install a11ygate evidence pack --from ${{ parameters.outDir }} --out ${{ parameters.outDir }}/a11ygate-evidence.zip --commit $(Build.SourceVersion) --if-licensed
     name: a11ygateEvidence
     displayName: 'A11yGate: evidence pack'
     condition: succeededOrFailed()
