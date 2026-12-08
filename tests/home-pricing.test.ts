@@ -52,6 +52,8 @@ describe('home page and the A11YGATE_PRICING_ENABLED flag (A11Y-R99)', () => {
     expect(html).toContain(`<a href="${PRO_URL}" rel="noopener">Buy Pro ($9 per month)</a>`);
     expect(html.match(/href="https:[^"]+"/g)).toEqual([`href="${FULL_REPORT_URL}"`, `href="${PRO_URL}"`]);
     expect(html).toContain('href="/pricing"');
+    expect(text).toContain('See what each paid tier covers');
+    expect(text).not.toMatch(/by email|e-mail|you receive a license|after checkout|\bunlock/i);
     expect(text).toContain(AUTOMATED_TESTING_DISCLAIMER);
     expect(text).not.toMatch(OLD_OFFER);
     expect(text).not.toMatch(BANNED_CLAIMS);

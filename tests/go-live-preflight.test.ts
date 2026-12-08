@@ -36,17 +36,38 @@ it.each([
   ['A11YGATE_CHECKOUT_URL', 'http://checkout.example.test/token'],
   ['A11YGATE_CHECKOUT_URL', 'https://user:password@checkout.example.test/buy'],
   ['A11YGATE_CHECKOUT_URL', 'javascript:alert(1)'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'http://forms.example.test/pilot'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'https://user:password@forms.example.test/pilot'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'javascript:alert(1)'],
-  ['A11YGATE_PILOT_REQUEST_URL', 'mailto:?subject=pilot'],
-  ['A11YGATE_PILOT_REQUEST_URL', '/relative/path'],
   ['A11YGATE_PRICING_ENABLED', 'yes'],
 ])('returns an error for invalid %s (%s) even when the offer is off', (key, value) => {
   const result = run({ [key]: value });
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(`Error: ${key}`);
   expect(result.stdout + result.stderr).not.toContain(value);
+});
+
+// A11Y-R99 judge RERUN: the web pages no longer use A11YGATE_PILOT_REQUEST_URL, so an invalid value is a note, not a failure.
+it.each([
+  'http://forms.example.test/pilot',
+  'https://user:password@forms.example.test/pilot',
+  'javascript:alert(1)',
+  'mailto:?subject=pilot',
+  '/relative/path',
+])('only notes an invalid A11YGATE_PILOT_REQUEST_URL (%s) and still passes', (value) => {
+  for (const flag of ['', '1']) {
+    const result = run({ A11YGATE_PRICING_ENABLED: flag, A11YGATE_PILOT_REQUEST_URL: value });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('Note: A11YGATE_PILOT_REQUEST_URL');
+    expect(result.stderr).toContain('It no longer affects / or /pricing.');
+    expect(result.stderr).not.toContain('Error:');
+    expect(result.stdout + result.stderr).not.toContain(value);
+  }
+});
+
+it('still fails on an invalid A11YGATE_CHECKOUT_URL next to an invalid pilot URL', () => {
+  const result = run({ A11YGATE_CHECKOUT_URL: 'javascript:alert(1)', A11YGATE_PILOT_REQUEST_URL: '/relative/path' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Error: A11YGATE_CHECKOUT_URL');
+  expect(result.stderr).toContain('Note: A11YGATE_PILOT_REQUEST_URL');
+  expect(result.stderr).not.toContain('Error: A11YGATE_PILOT_REQUEST_URL');
 });
 
 it('describes today’s flag-off state with no shell values', () => {

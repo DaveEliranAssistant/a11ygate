@@ -20,15 +20,17 @@ if (enabled === undefined) {
   errors.push('A11YGATE_PRICING_ENABLED must be 1, true, 0, false, or unset.');
 }
 const checkout = getCheckoutUrl(env, warn);
-getPilotRequestUrl(env, warn);
+// A11Y-R99: / and /pricing no longer link to A11YGATE_PILOT_REQUEST_URL, so an invalid value is only a note.
+const notes = [];
+getPilotRequestUrl(env, (message) => notes.push(message.replace(/^Ignoring /, '')));
 
 console.log('Automated testing only. Not a WCAG audit, certification or legal advice.');
+for (const note of notes) console.warn(`Note: ${note} It no longer affects / or /pricing.`);
 if (errors.length) {
   for (const error of errors) console.error(`Error: ${error}`);
   process.exitCode = 1;
 } else {
   // A11Y-R99: with the flag on, / and /pricing show Free plus the paid tiers from config/pricing-tiers.json.
-  // A11YGATE_PILOT_REQUEST_URL is still validated above, but the web pages no longer link to it.
   const tiersConfig = JSON.parse(readFileSync(new URL('../config/pricing-tiers.json', import.meta.url), 'utf8'));
   const tiers = tiersConfig.tiers.map((tier) => {
     const billing = tier.billing === 'monthly' ? 'per month' : 'one-time';

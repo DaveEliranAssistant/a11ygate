@@ -28,7 +28,7 @@ export function PricingTiers({ tiers = displayTiers() }: { tiers?: DisplayTier[]
         ))}
       </ul>
       <p className="hero-actions">
-        <Link href="/pricing">See what each tier unlocks</Link>
+        <Link href="/pricing">See what each paid tier covers</Link>
       </p>
       <p className="disclaimer">{AUTOMATED_TESTING_DISCLAIMER}</p>
     </section>

@@ -68,7 +68,8 @@ test('flag on: pricing tiers link to Gumroad, are keyboard reachable, and the or
     await expectGumroadTierLinks(offer);
     await expect(offer).toContainText(AUTOMATED_TESTING_DISCLAIMER);
     await expect(page.locator('footer')).toContainText(AUTOMATED_TESTING_DISCLAIMER);
-    const more = offer.getByRole('link', { name: 'See what each tier unlocks' });
+    const more = offer.getByRole('link', { name: 'See what each paid tier covers' });
+    expect(await offer.innerText()).not.toMatch(/by email|e-mail|you receive a license|after checkout|\bunlock/i);
     await expect(more).toHaveAttribute('href', '/pricing');
     await expect(page.locator('#ci-setup')).toContainText(CLI_NPM_SENTENCE);
     expect(await page.locator('body').innerText()).not.toMatch(OLD_WEB_OFFER);

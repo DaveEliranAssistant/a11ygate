@@ -65,8 +65,8 @@ Pilot bundle and npm release:
 
 **ELIRAN-ONLY.** Set Vercel environment variables and deploy only after reviewing the intended state. Before each step, set the proposed combination in your local shell and run the preflight. Correct any errors before making the Vercel change. The preflight reads the three settings from your shell and shows the web offer and the quote payment line with destination details redacted. Keep checkout unset through the first two steps.
 
-1. [ ] **CTA destination first.** Run `npm run go-live:preflight`, then set `A11YGATE_PILOT_REQUEST_URL` to an HTTPS link without credentials or a `mailto:` address. Leave it unset to keep pilot requests on the landing page waitlist form.
-2. [ ] **Pricing flag second.** Run `npm run go-live:preflight`, then set `A11YGATE_PRICING_ENABLED` to `1` to show the home offer and open `/pricing` with the invoice button.
+1. [ ] **Pilot URL (optional).** Run `npm run go-live:preflight`. `A11YGATE_PILOT_REQUEST_URL` no longer changes `/` or `/pricing`; leave it unset.
+2. [ ] **Pricing flag second.** Run `npm run go-live:preflight`, then set `A11YGATE_PRICING_ENABLED` to `1`. For what `/` and `/pricing` show, see [billing setup](../billing-setup.md).
 3. [ ] **Checkout last.** Run `npm run go-live:preflight`, then set `A11YGATE_CHECKOUT_URL` to the HTTPS checkout link without credentials. Leave it unset for invoice-only billing. The quote uses the checkout setting from the shell that runs the CLI.
 
 - [ ] Set the Vercel environment variables and deploy after reviewing the intended state and running preflight for each step above.

@@ -19,7 +19,7 @@ export default async function PricingPage() {
     <main id="main" className="shell narrow" tabIndex={-1}>
       <h1>A11yGate pricing</h1>
       <p className="lede">
-        The CLI and the web checker stay free. Paid tiers unlock extra CLI commands.
+        The CLI and the web checker stay free. Each paid tier lists the CLI commands it covers.
       </p>
 
       <PaidTiers />
