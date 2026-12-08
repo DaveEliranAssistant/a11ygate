@@ -12132,9 +12132,9 @@ import path23 from "node:path";
 
 // config/pricing-tiers.json
 var pricing_tiers_default = {
-  _comment: "A11Y-R99 paid tiers. The Gumroad product ids and checkout URLs below are the real products. License enforcement stays OFF (every command free, behaviour unchanged) until the owner sets enforcementEnabled to true. Flip it ONLY after enabling 'Generate a unique license key per sale' on BOTH Gumroad products and verifying one real key with `a11ygate license activate <key>`, then run `npm run cli:build`. There is no environment variable that bypasses enforcement. See docs/licensing.md.",
+  _comment: "A11Y-R99 paid tiers. The Gumroad product ids and checkout URLs below are the real products. License enforcement is ON as of 2026-12-08 per owner approval: report pdf, evidence pack, ci --projects and trend need a Gumroad license key; every other command stays free. After any change to this file run `npm run cli:build`. There is no environment variable that bypasses enforcement. See docs/licensing.md.",
   currency: "USD",
-  enforcementEnabled: false,
+  enforcementEnabled: true,
   tiers: [
     {
       id: "report",
