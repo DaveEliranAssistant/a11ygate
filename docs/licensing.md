@@ -16,7 +16,7 @@ The CLI and the web checker are free. Two paid tiers are sold on Gumroad, which 
 
 The tier values live in one file, [`config/pricing-tiers.json`](../config/pricing-tiers.json). It is bundled into the CLI by `packages/cli/build.mjs` and read by the web pricing page.
 
-The real Gumroad products are filled in (Full report: product `L6clEPfSDNShq_aniVUD-w==`, <https://eliranbardavid.gumroad.com/l/fxxzo>; Pro: product `njEC1JGbe5gAo8tW52tilA==`, <https://eliranbardavid.gumroad.com/l/sgxicw>). **Enforcement is on** as of 2026-12-08 (owner approval), through one explicit switch in the same file:
+The real Gumroad products are filled in (Full report: product `L6clEPfSDNShq_aniVUD-w==`, <https://qaatlas.gumroad.com/l/fxxzo>; Pro: product `njEC1JGbe5gAo8tW52tilA==`, <https://qaatlas.gumroad.com/l/sgxicw>). **Enforcement is on** as of 2026-12-08 (owner approval), through one explicit switch in the same file:
 
 ```json
 "enforcementEnabled": true

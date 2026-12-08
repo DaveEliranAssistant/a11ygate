@@ -12142,7 +12142,7 @@ var pricing_tiers_default = {
       priceUsd: 19,
       billing: "one-time",
       gumroadProductId: "L6clEPfSDNShq_aniVUD-w==",
-      checkoutUrl: "https://eliranbardavid.gumroad.com/l/fxxzo",
+      checkoutUrl: "https://qaatlas.gumroad.com/l/fxxzo",
       unlocks: ["a11ygate report pdf", "a11ygate evidence pack"]
     },
     {
@@ -12151,7 +12151,7 @@ var pricing_tiers_default = {
       priceUsd: 9,
       billing: "monthly",
       gumroadProductId: "njEC1JGbe5gAo8tW52tilA==",
-      checkoutUrl: "https://eliranbardavid.gumroad.com/l/sgxicw",
+      checkoutUrl: "https://qaatlas.gumroad.com/l/sgxicw",
       unlocks: ["everything in Full report", "a11ygate ci --projects", "a11ygate trend"]
     }
   ]

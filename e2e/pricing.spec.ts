@@ -7,8 +7,8 @@ import { expectNoSeriousViolations } from './support';
 
 // A11Y-R99: the old A11YGATE_CHECKOUT_URL (yearly plan) must not bring back a subscribe link on /pricing.
 const testCheckout = 'https://checkout.example.test/subscribe?plan=yearly';
-const FULL_REPORT_URL = 'https://eliranbardavid.gumroad.com/l/fxxzo';
-const PRO_URL = 'https://eliranbardavid.gumroad.com/l/sgxicw';
+const FULL_REPORT_URL = 'https://qaatlas.gumroad.com/l/fxxzo';
+const PRO_URL = 'https://qaatlas.gumroad.com/l/sgxicw';
 const OLD_OFFER = /990|per year|\/year|yearly|21-day|pilot|invoice/i;
 
 test('pricing flag off returns HTTP 404 and omits pricing from the sitemap', async ({ request }) => {
