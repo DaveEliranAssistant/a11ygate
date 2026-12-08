@@ -20,9 +20,9 @@ Payments and pricing (A11Y-R63, [billing setup](../billing-setup.md)):
 
 Pilot requests and the public offer (A11Y-R64):
 
-- [ ] Decide where pilot requests go: set `A11YGATE_PILOT_REQUEST_URL` to an `https:` URL or a `mailto:` address, or leave it unset to collect requests through the landing page form and read the waitlist database with the command below.
+- [ ] Decide how you take pilot requests. The web pages no longer have a pilot-request form or button: the home page form is the ordinary waitlist and saves rows with the `landing` source. `A11YGATE_PILOT_REQUEST_URL` is not used by `/` or `/pricing`. To follow up on signups, read the waitlist database yourself; the export below does not include `landing` rows.
 - [ ] Approve turning `A11YGATE_PRICING_ENABLED` on in production (this shows the two Gumroad tiers on `/` and `/pricing`, not the yearly pilot offer).
-- [ ] List pilot requests using the production database connection string as `DATABASE_URL` and run `npm run --silent pilot-requests -- --i-am-the-owner` as described under [List pilot requests (Eliran only)](#list-pilot-requests-eliran-only).
+- [ ] List pilot requests using the production database connection string as `DATABASE_URL` and run `npm run --silent pilot-requests -- --i-am-the-owner` as described under [List pilot requests (Eliran only)](#list-pilot-requests-eliran-only). It lists only `pilot-request` rows, which the web pages no longer create; it does not list waitlist (`landing`) rows.
 
 CI starters (A11Y-R65): no separate decision.
 
@@ -84,6 +84,8 @@ npm run --silent pilot-requests -- --i-am-the-owner
 The script reads only rows tagged `pilot-request` and prints CSV to stdout, newest first. The CSV contains contact information. Keep it out of the repository and review it privately.
 
 Each email keeps the source from its first submission. If someone joined the waitlist before requesting a pilot with the same email, the original row keeps its `landing` source and won't appear in this export.
+
+The web pages no longer send pilot requests, so new home page signups are saved as `landing` rows and do not appear in this export.
 
 ## Per-pilot steps
 
