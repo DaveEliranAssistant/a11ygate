@@ -79,7 +79,7 @@ it('describes today’s flag-off state with no shell values', () => {
   expect(result.stdout).not.toContain('$');
 });
 
-const TIERS_LINE = 'Free; Full report $19 one-time → HTTPS (eliranbardavid.gumroad.com); Pro $9 per month → HTTPS (eliranbardavid.gumroad.com) (USD)';
+const TIERS_LINE = 'Free; Full report $19 one-time → HTTPS (qaatlas.gumroad.com); Pro $9 per month → HTTPS (qaatlas.gumroad.com) (USD)';
 const OLD_OFFER = /990|per year|\/year|week pilot|Pilot request form|pilot CTA/i;
 
 it('describes the enabled offer as the tiers from config/pricing-tiers.json with the ordinary waitlist', () => {

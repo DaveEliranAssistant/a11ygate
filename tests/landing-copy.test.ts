@@ -87,8 +87,8 @@ describe('flag-gated home pricing section (A11Y-R99)', () => {
     expect(text).toContain('Free: the A11yGate CLI and the web checker stay free.');
     expect(text).toContain('Full report: $19 one-time.');
     expect(text).toContain('Pro: $9 per month.');
-    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/fxxzo" rel="noopener"');
-    expect(html).toContain('href="https://eliranbardavid.gumroad.com/l/sgxicw" rel="noopener"');
+    expect(html).toContain('href="https://qaatlas.gumroad.com/l/fxxzo" rel="noopener"');
+    expect(html).toContain('href="https://qaatlas.gumroad.com/l/sgxicw" rel="noopener"');
     expect(text).toContain(AUTOMATED_TESTING_DISCLAIMER);
     expect(text).not.toMatch(/990|per year|21-day|pilot|invoice/i);
     expect(text.match(BANNED_CLAIMS)?.[0]).toBeUndefined();

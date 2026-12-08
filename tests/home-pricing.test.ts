@@ -13,8 +13,8 @@ vi.mock('@/components/Workspace', () => ({
     createElement('main', { 'data-waitlist-variant': waitlistVariant ?? 'default' }, offer),
 }));
 
-const FULL_REPORT_URL = 'https://eliranbardavid.gumroad.com/l/fxxzo';
-const PRO_URL = 'https://eliranbardavid.gumroad.com/l/sgxicw';
+const FULL_REPORT_URL = 'https://qaatlas.gumroad.com/l/fxxzo';
+const PRO_URL = 'https://qaatlas.gumroad.com/l/sgxicw';
 const OLD_OFFER = /990|per year|\/year|yearly|21-day|pilot|invoice/i;
 const BANNED_CLAIMS = /\bcomplian(?:t|ce)\b|\bcertified\b|\bguarantee|\bconformant\b|lawsuit-proof/i;
 

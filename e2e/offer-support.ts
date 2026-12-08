@@ -26,8 +26,8 @@ export const OLD_WEB_OFFER = /990|per year|\/year|yearly|21-day|3-week|pilot|inv
 export async function expectGumroadTierLinks(scope: Locator): Promise<void> {
   const full = scope.getByRole('link', { name: 'Buy Full report ($19 one-time)', exact: true });
   const pro = scope.getByRole('link', { name: 'Buy Pro ($9 per month)', exact: true });
-  await expect(full).toHaveAttribute('href', 'https://eliranbardavid.gumroad.com/l/fxxzo');
-  await expect(pro).toHaveAttribute('href', 'https://eliranbardavid.gumroad.com/l/sgxicw');
+  await expect(full).toHaveAttribute('href', 'https://qaatlas.gumroad.com/l/fxxzo');
+  await expect(pro).toHaveAttribute('href', 'https://qaatlas.gumroad.com/l/sgxicw');
   for (const link of [full, pro]) await expect(link).toHaveAttribute('rel', 'noopener');
   await expect(scope.getByText(/\bFree\b/).first()).toBeVisible();
   await expect(scope.getByRole('link', { name: /^Subscribe|invoice on request|Request a (free )?pilot/ })).toHaveCount(0);
