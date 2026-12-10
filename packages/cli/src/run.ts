@@ -381,6 +381,7 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
       verdict,
       reason,
       currentResults: current.results,
+      match: options.match,
       findings: [...diff.newFindings, ...diff.stillOpen, ...diff.fixedFindings, ...(diff.unassessed ?? [])],
     });
     const files = new Map<string, string>([

@@ -286,9 +286,14 @@ function isInformative(identity) {
 function content(identity) {
   return JSON.stringify([identity.tag, identity.attrKey, identity.text]);
 }
+function fingerprintIdentity(node) {
+  const { identity } = node;
+  return identity ? JSON.stringify([node.fingerprint, content(identity), identity.path]) : null;
+}
 var LEVELS = [
-  // L0: same fingerprint and complete identity. Leave unequal groups for later passes.
-  { key: (n) => n.identity ? JSON.stringify([n.fingerprint, n.identity.tag, n.identity.attrKey, n.identity.text, n.identity.path]) : null, pairing: "equal" },
+  // L0: preserve unchanged raw selectors before pairing other nodes with the same fingerprint and identity.
+  { key: (n) => n.identity ? JSON.stringify([fingerprintIdentity(n), n.selector]) : null, pairing: "all" },
+  { key: fingerprintIdentity, pairing: "all" },
   // L1: same structural path + tag + attribute key (both sides recorded ancestry/xpath).
   { key: (n) => n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null, pairing: "equal", structural: true },
   // L2: same content identity, k-th to k-th when counts are equal.
@@ -327,6 +332,8 @@ function matchNodes(baseline, current) {
   });
   for (const { b, c } of buckets.values()) {
     if (b.length === 0 || c.length === 0) continue;
+    const baselineKeys = new Set(b.map((i) => fingerprintIdentity(baseline[i])));
+    const currentKeys = new Set(c.map((i) => fingerprintIdentity(current[i])));
     for (const level of LEVELS) {
       if (level.fingerprintFallback) {
         const unresolved = new Set(b.flatMap((i) => {
@@ -362,8 +369,16 @@ function matchNodes(baseline, current) {
           const before = baseline[bs[k]];
           const after = current[cs[k]];
           const conflicts = before.identity !== null && after.identity !== null && content(before.identity) !== content(after.identity);
-          const reusedPath = before.identity?.path && before.identity.path === after.identity?.path && before.selector !== after.selector;
-          if (bs.length > 1 || cs.length > 1 || level.structural || reusedPath || level.fingerprintFallback && conflicts) {
+          const beforePath = before.identity?.path;
+          const afterPath = after.identity?.path;
+          const conflictingPaths = beforePath && afterPath && beforePath !== afterPath;
+          const reusedPath = beforePath && beforePath === afterPath && before.selector !== after.selector;
+          const crossesFingerprint = before.fingerprint !== after.fingerprint;
+          if (crossesFingerprint && !level.structural && (conflictingPaths || currentKeys.has(fingerprintIdentity(before)) || baselineKeys.has(fingerprintIdentity(after)))) {
+            result.ambiguousCurrent.add(cs[k]);
+            continue;
+          }
+          if (bs.length > 1 || cs.length > 1 || level.structural || reusedPath || conflictingPaths || level.fingerprintFallback && conflicts) {
             result.ambiguousCurrent.add(cs[k]);
           }
           result.baselineToCurrent.set(bs[k], cs[k]);
@@ -2274,16 +2289,21 @@ function formatFindingFromDiffed(finding2) {
 }
 function formatReportFromGate(input) {
   const pages = [...new Set(input.currentResults.map((result) => result.url))];
+  const identity = input.match === "identity";
   const gateFindings = /* @__PURE__ */ new Map();
   for (const finding2 of input.findings) {
+    if (!identity) {
+      gateFindings.set(finding2.fingerprint, finding2);
+      continue;
+    }
     if (finding2.status !== "new" && finding2.status !== "still-open") continue;
     const previous = gateFindings.get(finding2.fingerprint);
     if (previous?.status !== "new") gateFindings.set(finding2.fingerprint, finding2);
   }
   const resultsByUrl = new Map(input.currentResults.map((result) => [result.url, result]));
-  const findings = findingsFromResults(input.currentResults, { scoped: true }).map((finding2, index) => {
-    const gateFinding = gateFindings.get(scopedFingerprint(finding2));
-    const representative2 = gateFinding?.status === "new" && gateFinding.nodeCounts ? gateFinding : finding2;
+  const findings = findingsFromResults(input.currentResults, { scoped: identity }).map((finding2, index) => {
+    const gateFinding = gateFindings.get(identity ? scopedFingerprint(finding2) : finding2.fingerprint);
+    const representative2 = identity && gateFinding?.status === "new" && gateFinding.nodeCounts ? gateFinding : finding2;
     const scanFinding = toScanFinding(representative2, resultsByUrl.get(representative2.url));
     return {
       ...formatFindingFromDiffed({ ...representative2, fingerprint: finding2.fingerprint, status: gateFinding?.status ?? "new" }),
@@ -11654,7 +11674,14 @@ function compareScans(current, baseline, options = {}) {
         d.occurrenceCounts.fixed -= occurrences;
         d.occurrenceCounts.unassessed += occurrences;
       }
-      unassessed.push({ ...finding2, status: "unassessed", assessmentReason: reason });
+      unassessed.push({
+        ...finding2,
+        status: "unassessed",
+        assessmentReason: reason,
+        ...d.occurrenceCounts && {
+          nodeCounts: { baseline: nodeCounts?.baseline ?? 1, current: nodeCounts?.current ?? 0, unassessed: occurrences }
+        }
+      });
       return false;
     }
     return true;
@@ -13368,6 +13395,7 @@ ${debugDetail(error)}`);
       verdict,
       reason,
       currentResults: current.results,
+      match: options.match,
       findings: [...diff.newFindings, ...diff.stillOpen, ...diff.fixedFindings, ...diff.unassessed ?? []]
     });
     const files = /* @__PURE__ */ new Map([

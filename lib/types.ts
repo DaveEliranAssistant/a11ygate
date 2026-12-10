@@ -78,7 +78,7 @@ export type DiffedFinding = Finding & {
   /** Every cross-fingerprint pair represented by this still-open finding. */
   selectorChanges?: { previousFingerprint: string; previousSelector: string; selector: string }[];
   /** Identity mode only, when a fingerprint covers several nodes (or only some of them were fixed). */
-  nodeCounts?: { baseline: number; current: number; fixed?: number };
+  nodeCounts?: { baseline: number; current: number; fixed?: number; unassessed?: number };
   /** Element identity could not be resolved confidently. */
   identityAmbiguous?: boolean;
 };

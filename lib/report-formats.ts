@@ -3,6 +3,7 @@ import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 import { lookupStandards, type Criterion } from '@/lib/mapping';
 import { baselineFingerprint } from '@/lib/scan/baseline';
 import { scopedFingerprint } from '@/lib/fingerprint';
+import type { MatchMode } from '@/lib/identity';
 import { findingsFromResults } from '@/lib/parse';
 import { toScanFinding, type ScanFinding, type ScanReport } from '@/lib/scan/report';
 import type { AxeResults, DiffedFinding, Impact, Verdict } from '@/lib/types';
@@ -163,10 +164,16 @@ export function formatReportFromGate(input: {
   reason: string;
   currentResults: AxeResults[];
   findings: readonly DiffedFinding[];
+  match?: MatchMode;
 }): FormatReport {
   const pages = [...new Set(input.currentResults.map((result) => result.url))];
+  const identity = input.match === 'identity';
   const gateFindings = new Map<string, DiffedFinding>();
   for (const finding of input.findings) {
+    if (!identity) {
+      gateFindings.set(finding.fingerprint, finding);
+      continue;
+    }
     // Only current rows can provide the status for a current occurrence.
     if (finding.status !== 'new' && finding.status !== 'still-open') continue;
     // A fingerprint can have both new and retained occurrences. Export the new representative.
@@ -175,9 +182,9 @@ export function formatReportFromGate(input: {
   }
   // Current violations only; status is copied from the gate diff when present.
   const resultsByUrl = new Map(input.currentResults.map((result) => [result.url, result]));
-  const findings = findingsFromResults(input.currentResults, { scoped: true }).map((finding, index) => {
-    const gateFinding = gateFindings.get(scopedFingerprint(finding));
-    const representative = gateFinding?.status === 'new' && gateFinding.nodeCounts ? gateFinding : finding;
+  const findings = findingsFromResults(input.currentResults, { scoped: identity }).map((finding, index) => {
+    const gateFinding = gateFindings.get(identity ? scopedFingerprint(finding) : finding.fingerprint);
+    const representative = identity && gateFinding?.status === 'new' && gateFinding.nodeCounts ? gateFinding : finding;
     const scanFinding = toScanFinding(representative, resultsByUrl.get(representative.url)!);
     return {
       ...formatFindingFromDiffed({ ...representative, fingerprint: finding.fingerprint, status: gateFinding?.status ?? 'new' }),

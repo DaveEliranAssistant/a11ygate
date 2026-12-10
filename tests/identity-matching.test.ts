@@ -95,7 +95,7 @@ it('counts an extra occurrence as new when it shares a retained fingerprint', ()
   expect(diff.newFindings[0]).toMatchObject({ html: second.html, fingerprint: diff.stillOpen[0].fingerprint });
   const report = formatReportFromGate({
     version: '0.2.0', generatedAt: after.timestamp, projectName: 'Portrait fixture', verdict: 'FAIL',
-    reason: '', currentResults: [after, otherState], findings: diff.all,
+    reason: '', currentResults: [after, otherState], findings: diff.all, match: 'identity',
   });
   const results = JSON.parse(toSarif(report)).runs[0].results;
   expect(results).toHaveLength(2);
@@ -107,6 +107,58 @@ it('counts an extra occurrence as new when it shares a retained fingerprint', ()
       pageUrl: otherState.url, status: 'still-open', selector: first.target[0],
     }) }),
   ]));
+  expect(gateVerdict(diff.newFindings, 'serious', diff.coverage)).toBe('FAIL');
+});
+
+it('preserves legacy export grouping and status for unchanged query states', () => {
+  const currentResults = [
+    scan([node('.label')], 'color-contrast', 'https://example.test/cart?view=one'),
+    scan([node('.label')], 'color-contrast', 'https://example.test/cart?view=two'),
+  ];
+  const input = {
+    version: '0.2.0', generatedAt: currentResults[0].timestamp, projectName: 'Query fixture',
+    verdict: 'PASS' as const, reason: '', currentResults,
+    findings: compareScans(currentResults, currentResults).all,
+  };
+  const legacy = toSarif(formatReportFromGate(input));
+  expect(toSarif(formatReportFromGate({ ...input, match: 'fingerprint' }))).toBe(legacy);
+  const results = JSON.parse(legacy).runs[0].results;
+  expect(results).toHaveLength(1);
+  expect(results[0].properties).toMatchObject({ pageUrl: currentResults[0].url, status: 'new' });
+});
+
+it('preserves unchanged selectors before considering unequal fingerprint groups with identical content', () => {
+  const a = node('.a:nth-child(1) > label');
+  const b = node('.b:nth-child(1) > label');
+  const before = scan([node('.a:nth-child(2) > label'), a, b]);
+  const after = scan([node('.b:nth-child(2) > label'), b, a]);
+  const diff = compareScans([after], [before], identityMode);
+  expect(diff.stillOpen.map(({ matchedBy, selector }) => ({ matchedBy, selector }))).toEqual([
+    { selector: a.target[0], matchedBy: 'fingerprint' },
+    { selector: b.target[0], matchedBy: 'fingerprint' },
+  ]);
+  expect(diff.newFindings).toEqual([
+    expect.objectContaining({ selector: '.b:nth-child(2) > label', identityAmbiguous: true }),
+  ]);
+  expect(diff.unassessed?.map(({ selector }) => selector)).toEqual(['.a:nth-child(2) > label']);
+});
+
+it('flags an empty replacement with a conflicting ancestry under the same fingerprint', () => {
+  const button = (index: number) => {
+    const selector = `.row:nth-child(${index}) > button`;
+    return { ...node(selector, '<button></button>'), ancestry: [`html > body > ${selector}`] };
+  };
+  const diff = compareScans([scan([button(2)], 'button-name')], [scan([button(1)], 'button-name')], identityMode);
+  expect(diff.stillOpen[0]).toMatchObject({ matchedBy: 'fingerprint', identityAmbiguous: true });
+  expect(diff.coverage?.issues).toContainEqual(expect.objectContaining({ code: 'identity-ambiguous' }));
+});
+
+it('leaves identical label content with conflicting XPath new across fingerprints', () => {
+  const before = scan([{ ...node('.signup > label'), xpath: ['/html/body/form[1]/label'] }]);
+  const after = scan([{ ...node('.other > label'), xpath: ['/html/body/form[2]/label'] }]);
+  const diff = compareScans([after], [before], identityMode);
+  expect(diff.stillOpen).toHaveLength(0);
+  expect(diff.newFindings[0]).toMatchObject({ identityAmbiguous: true });
   expect(gateVerdict(diff.newFindings, 'serious', diff.coverage)).toBe('FAIL');
 });
 
@@ -268,6 +320,13 @@ it('reports grouped and occurrence totals in bundled ci and the Action', async (
     expect(retained.groupedCounts.stillOpen).toBe(1);
     expect(retained.findings.stillOpen).toHaveLength(1);
 
+    const secondGroup = scan([
+      node('.avatar:nth-child(1) > img', '<img src="/c.png">'),
+      node('.avatar:nth-child(2) > img', '<img src="/d.png">'),
+      node('.avatar:nth-child(3) > img', '<img src="/e.png">'),
+    ], 'image-alt');
+    portraits.violations[0].nodes.push(...secondGroup.violations[0].nodes);
+    await writeFile(baseline, JSON.stringify(portraits));
     await writeFile(current, JSON.stringify({ ...portraits, toolOptions: { runOnly: ['wcag2a'] }, violations: [] }));
     const cli = fileURLToPath(new URL('../packages/cli/dist/cli.mjs', import.meta.url));
     const run = spawnSync(process.execPath, [
@@ -276,11 +335,14 @@ it('reports grouped and occurrence totals in bundled ci and the Action', async (
     ], { cwd: dir, env, encoding: 'utf8' });
     expect(run.status, run.stderr).toBe(2);
     const incomparable = JSON.parse(await readFile(report, 'utf8'));
-    expect(incomparable.counts).toEqual({ new: 0, fixed: 0, stillOpen: 0, unassessed: 2 });
-    expect(incomparable.groupedCounts.unassessed).toBe(1);
-    expect(incomparable.findings.unassessed[0]).not.toHaveProperty('nodeCounts');
+    expect(incomparable.counts).toEqual({ new: 0, fixed: 0, stillOpen: 0, unassessed: 5 });
+    expect(incomparable.groupedCounts.unassessed).toBe(2);
+    expect(incomparable.findings.unassessed.map((finding: { nodeCounts: unknown }) => finding.nodeCounts)).toEqual([
+      { baseline: 3, current: 0, unassessed: 3 },
+      { baseline: 2, current: 0, unassessed: 2 },
+    ]);
     const summary = await readFile(markdown, 'utf8');
-    expect(summary).toContain('| Unassessed | 2 | 1 |');
+    expect(summary).toContain('| Unassessed | 5 | 2 |');
     expect(summary).not.toContain('nodes fixed');
   } finally {
     await rm(dir, { recursive: true, force: true });

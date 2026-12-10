@@ -72,7 +72,14 @@ export function compareScans(current: readonly AxeResults[], baseline: readonly 
         d.occurrenceCounts.fixed -= occurrences;
         d.occurrenceCounts.unassessed += occurrences;
       }
-      unassessed.push({ ...finding, status: 'unassessed', assessmentReason: reason });
+      unassessed.push({
+        ...finding,
+        status: 'unassessed',
+        assessmentReason: reason,
+        ...(d.occurrenceCounts && {
+          nodeCounts: { baseline: nodeCounts?.baseline ?? 1, current: nodeCounts?.current ?? 0, unassessed: occurrences },
+        }),
+      });
       return false;
     }
     return true;

@@ -127,9 +127,15 @@ function content(identity: NodeIdentity): string {
   return JSON.stringify([identity.tag, identity.attrKey, identity.text]);
 }
 
+function fingerprintIdentity(node: MatchableNode): string | null {
+  const { identity } = node;
+  return identity ? JSON.stringify([node.fingerprint, content(identity), identity.path]) : null;
+}
+
 const LEVELS: Level[] = [
-  // L0: same fingerprint and complete identity. Leave unequal groups for later passes.
-  { key: (n) => (n.identity ? JSON.stringify([n.fingerprint, n.identity.tag, n.identity.attrKey, n.identity.text, n.identity.path]) : null), pairing: 'equal' },
+  // L0: preserve unchanged raw selectors before pairing other nodes with the same fingerprint and identity.
+  { key: (n) => n.identity ? JSON.stringify([fingerprintIdentity(n), n.selector]) : null, pairing: 'all' },
+  { key: fingerprintIdentity, pairing: 'all' },
   // L1: same structural path + tag + attribute key (both sides recorded ancestry/xpath).
   { key: (n) => (n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null), pairing: 'equal', structural: true },
   // L2: same content identity, k-th to k-th when counts are equal.
@@ -176,6 +182,8 @@ export function matchNodes(baseline: readonly MatchableNode[], current: readonly
 
   for (const { b, c } of buckets.values()) {
     if (b.length === 0 || c.length === 0) continue;
+    const baselineKeys = new Set(b.map((i) => fingerprintIdentity(baseline[i])));
+    const currentKeys = new Set(c.map((i) => fingerprintIdentity(current[i])));
     for (const level of LEVELS) {
       if (level.fingerprintFallback) {
         const unresolved = new Set(b.flatMap((i) => {
@@ -212,9 +220,19 @@ export function matchNodes(baseline: readonly MatchableNode[], current: readonly
           const after = current[cs[k]];
           const conflicts = before.identity !== null && after.identity !== null
             && content(before.identity) !== content(after.identity);
-          const reusedPath = before.identity?.path && before.identity.path === after.identity?.path
+          const beforePath = before.identity?.path;
+          const afterPath = after.identity?.path;
+          const conflictingPaths = beforePath && afterPath && beforePath !== afterPath;
+          const reusedPath = beforePath && beforePath === afterPath
             && before.selector !== after.selector;
-          if (bs.length > 1 || cs.length > 1 || level.structural || reusedPath || (level.fingerprintFallback && conflicts)) {
+          const crossesFingerprint = before.fingerprint !== after.fingerprint;
+          // Content alone cannot resolve leftovers from competing same-fingerprint groups.
+          if (crossesFingerprint && !level.structural && (conflictingPaths
+            || currentKeys.has(fingerprintIdentity(before)) || baselineKeys.has(fingerprintIdentity(after)))) {
+            result.ambiguousCurrent.add(cs[k]);
+            continue;
+          }
+          if (bs.length > 1 || cs.length > 1 || level.structural || reusedPath || conflictingPaths || (level.fingerprintFallback && conflicts)) {
             result.ambiguousCurrent.add(cs[k]);
           }
           result.baselineToCurrent.set(bs[k], cs[k]);
