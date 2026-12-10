@@ -86,6 +86,7 @@ check, use `a11ygate doctor`; add `--strict` to exit 1 on failed checks.
 | `current` | required | Axe JSON paths, one per line. |
 | `baseline` | empty | Baseline JSON paths, one per line. |
 | `threshold` | `serious` | `minor`, `moderate`, `serious`, or `critical`. |
+| `match` | CLI default (`fingerprint`) | Saved axe JSON comparison mode, `identity` or `fingerprint`. An empty input allows environment and YAML settings to apply. |
 | `markdown` | temp file | Where to write the Markdown summary. |
 | `json` | temp file | Where to write the JSON result. |
 | `update-baseline` | empty | Path to overwrite with the current results. |
@@ -95,6 +96,10 @@ check, use `a11ygate doctor`; add `--strict` to exit 1 on failed checks.
 | `model-fixes` | `off` | Experimental model-assisted fix routing. Needs repository opt-in; see [Model-assisted fixes](#model-assisted-fixes-experimental-default-off). |
 | `model-fixes-publish` | `draft-pr` | How verified model drafts are published: `draft-pr` or `review-suggestion`. Never ready, approved or merged. |
 | `token` | `github.token` | Token for the comment and the suggested changes. |
+
+With `match: identity`, `new`, `fixed`, `still-open` and `unassessed` count nodes.
+The corresponding `-groups` outputs count fingerprint rows within each status.
+With fingerprint matching, `new`, `fixed` and `still-open` count grouped findings.
 
 The comment is marked with `<!-- a11ygate -->` and updated in place on later runs. The job summary receives the same Markdown. The step exits with the CLI code: **0** pass, **1** new violations at or above the threshold, **2** unreadable input.
 

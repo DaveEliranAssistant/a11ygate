@@ -1,7 +1,8 @@
-import { fingerprint, pagePath } from '@/lib/fingerprint';
+import { fingerprint, pagePath, scanPageKey, scopedFingerprint } from '@/lib/fingerprint';
+import { nodeIdentity } from '@/lib/identity';
 import { impactRank } from '@/lib/gate';
 import { axeJsonByteLength, axeJsonTooLargeMessage, MAX_AXE_JSON_BYTES } from '@/lib/limits';
-import type { AxeNode, AxeResults, AxeViolation, Finding, Impact, PageInfo } from '@/lib/types';
+import type { AxeNode, AxeResults, AxeViolation, Finding, FindingNode, Impact, PageInfo } from '@/lib/types';
 import { isImpact } from '@/lib/types';
 
 const ISO_TIMESTAMP =
@@ -66,16 +67,23 @@ function validateNode(value: unknown, path: string): AxeNode | string {
   if (!isRecord(value)) return `${path} must be an object`;
   const target = readTarget(value.target, path);
   if (typeof target === 'string') return target;
-  if (typeof value.html !== 'string') return `${path}.html must be a string`;
+  if (value.html !== undefined && typeof value.html !== 'string') return `${path}.html must be a string`;
 
   const node: AxeNode = {
     target,
-    html: value.html,
+    html: value.html ?? '',
   };
   if (Object.prototype.hasOwnProperty.call(value, 'impact')) {
     const impact = readImpact(value.impact, `${path}.impact`);
     if (!impact.ok) return impact.error;
     node.impact = impact.impact;
+  }
+  // Optional identity evidence; malformed values are ignored (never rejected) for compatibility.
+  for (const key of ['ancestry', 'xpath'] as const) {
+    const raw = value[key];
+    if (raw === undefined) continue;
+    const flat = readTarget(raw, path);
+    if (typeof flat !== 'string') node[key] = flat;
   }
   return node;
 }
@@ -272,8 +280,26 @@ export function parseAxeDocuments(documents: readonly { name: string; text: stri
   return { ok: true, results, synthetic };
 }
 
-export function findingsFromResults(results: readonly AxeResults[]): Finding[] {
+export function findingsFromResults(results: readonly AxeResults[], { scoped = false } = {}): Finding[] {
   const byFingerprint = new Map<string, Finding>();
+  for (const finding of collectFindings(results, (_node, finding) => finding)) {
+    const key = scoped ? scopedFingerprint(finding) : finding.fingerprint;
+    const existing = byFingerprint.get(key);
+    if (!existing || impactRank(finding.impact) > impactRank(existing.impact)) {
+      byFingerprint.set(key, finding);
+    }
+  }
+
+  return [...byFingerprint.values()].sort(
+    (a, b) =>
+      a.path.localeCompare(b.path) ||
+      a.ruleId.localeCompare(b.ruleId) ||
+      a.selector.localeCompare(b.selector),
+  );
+}
+
+function collectFindings<T extends Finding>(results: readonly AxeResults[], convert: (node: AxeNode, finding: Finding) => T): T[] {
+  const findings: T[] = [];
   for (const result of results) {
     const path = pagePath(result.url);
     for (const violation of result.violations) {
@@ -294,20 +320,20 @@ export function findingsFromResults(results: readonly AxeResults[]): Finding[] {
           engineVersion: result.testEngine.version,
           timestamp: result.timestamp,
         };
-        const existing = byFingerprint.get(finding.fingerprint);
-        if (!existing || impactRank(finding.impact) > impactRank(existing.impact)) {
-          byFingerprint.set(finding.fingerprint, finding);
-        }
+        findings.push(convert(node, finding));
       }
     }
   }
+  return findings;
+}
 
-  return [...byFingerprint.values()].sort(
-    (a, b) =>
-      a.path.localeCompare(b.path) ||
-      a.ruleId.localeCompare(b.ruleId) ||
-      a.selector.localeCompare(b.selector),
-  );
+/** One finding per axe node in the order provided by axe. */
+export function findingNodesFromResults(results: readonly AxeResults[]): FindingNode[] {
+  return collectFindings(results, (node, finding) => ({
+    ...finding,
+    pageKey: scanPageKey(finding.url),
+    identity: nodeIdentity(node),
+  }));
 }
 
 export function pagesFromResults(results: readonly AxeResults[]): PageInfo[] {

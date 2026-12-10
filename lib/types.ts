@@ -1,4 +1,5 @@
 import type { ManualCheck } from '@/lib/manual-evidence';
+import type { NodeIdentity } from '@/lib/identity';
 export const IMPACTS = ['minor', 'moderate', 'serious', 'critical'] as const;
 
 export type Impact = (typeof IMPACTS)[number];
@@ -7,6 +8,9 @@ export type AxeNode = {
   target: string[];
   html: string;
   impact?: Impact | null;
+  /** Recorded only when axe ran with `ancestry: true` / `xpath: true`; used for identity matching. */
+  ancestry?: string[];
+  xpath?: string[];
 };
 
 export type AxeViolation = {
@@ -48,6 +52,12 @@ export type Finding = {
   timestamp: string;
 };
 
+/** A single axe node (findings are otherwise collapsed per fingerprint), carrying its element identity. */
+export type FindingNode = Finding & {
+  pageKey: string;
+  identity: NodeIdentity | null;
+};
+
 export type PageInfo = {
   url: string;
   path: string;
@@ -60,6 +70,17 @@ export type DiffStatus = 'new' | 'fixed' | 'still-open' | 'unassessed';
 export type DiffedFinding = Finding & {
   status: DiffStatus;
   assessmentReason?: string;
+  /** Identity mode only: how a still-open finding was paired with the baseline. */
+  matchedBy?: 'fingerprint' | 'identity';
+  /** Set when an identity match crossed fingerprints: the baseline fingerprint/selector of the same element. */
+  previousFingerprint?: string;
+  previousSelector?: string;
+  /** Every cross-fingerprint pair represented by this still-open finding. */
+  selectorChanges?: { previousFingerprint: string; previousSelector: string; selector: string }[];
+  /** Identity mode only, when a fingerprint covers several nodes (or only some of them were fixed). */
+  nodeCounts?: { baseline: number; current: number; fixed?: number; unassessed?: number };
+  /** Element identity could not be resolved confidently. */
+  identityAmbiguous?: boolean;
 };
 
 export type DiffResult = {
@@ -69,6 +90,8 @@ export type DiffResult = {
   all: DiffedFinding[];
   unassessed?: DiffedFinding[];
   coverage?: CoverageComparison;
+  /** Identity mode only. Finding arrays remain grouped by fingerprint and status. */
+  occurrenceCounts?: { new: number; fixed: number; stillOpen: number; unassessed: number };
 };
 
 export type CoverageComparison = {

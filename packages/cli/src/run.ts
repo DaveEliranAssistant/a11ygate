@@ -107,6 +107,12 @@ function findingJson(finding: DiffedFinding) {
   return {
     status: finding.status,
     assessmentReason: finding.assessmentReason,
+    matchedBy: finding.matchedBy,
+    previousFingerprint: finding.previousFingerprint,
+    previousSelector: finding.previousSelector,
+    selectorChanges: finding.selectorChanges,
+    nodeCounts: finding.nodeCounts,
+    identityAmbiguous: finding.identityAmbiguous,
     guidance: findingGuidance(finding),
     fingerprint: finding.fingerprint,
     ruleId: finding.ruleId,
@@ -151,11 +157,19 @@ function reportJson(input: {
       sharedComponentGroups: groupSharedComponents([...input.diff.newFindings, ...input.diff.stillOpen].map((f) => ({ ...f, pageUrl: f.url }))),
       manualChecks: input.manualChecks,
       manualEvidenceNotice: 'Self-reported human evidence, not identity-verified or automatically assessed; never improves the automated gate. Unrecorded scopes remain unassessed.',
-      counts: {
+      counts: input.diff.occurrenceCounts ?? {
         new: input.diff.newFindings.length,
         fixed: input.diff.fixedFindings.length,
         stillOpen: input.diff.stillOpen.length,
       },
+      ...(input.diff.occurrenceCounts && {
+        groupedCounts: {
+          new: input.diff.newFindings.length,
+          fixed: input.diff.fixedFindings.length,
+          stillOpen: input.diff.stillOpen.length,
+          unassessed: input.diff.unassessed?.length ?? 0,
+        },
+      }),
       findings: {
         new: input.diff.newFindings.map(findingJson),
         fixed: input.diff.fixedFindings.map(findingJson),
@@ -306,7 +320,7 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     if (!manual.ok) { stderr(manual.error + '\n'); return 2; }
     manualChecks = manual.checks;
   }
-  const diff = compareScans(current.results, baselineResults);
+  const diff = compareScans(current.results, baselineResults, { match: options.match });
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === 'INCOMPLETE'
     ? 'Missing, failed or materially incomparable scan coverage prevents a regression PASS.'
@@ -367,6 +381,7 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
       verdict,
       reason,
       currentResults: current.results,
+      match: options.match,
       findings: [...diff.newFindings, ...diff.stillOpen, ...diff.fixedFindings, ...(diff.unassessed ?? [])],
     });
     const files = new Map<string, string>([

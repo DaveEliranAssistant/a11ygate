@@ -134,6 +134,13 @@
       "minLength": 1,
       "x-cli": ["--baseline", "-b"]
     },
+    "match": {
+      "description": "Saved axe JSON baseline comparison. Fingerprint is the default. Identity opts in to node-level matching using axe HTML and recorded ancestry or XPath.",
+      "type": "string",
+      "enum": ["identity", "fingerprint"],
+      "default": "fingerprint",
+      "x-cli": ["--match"]
+    },
     "formats": {
       "description": "Extra report formats written to outDir.",
       "type": "array",

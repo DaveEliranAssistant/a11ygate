@@ -1,13 +1,11 @@
-import { diffScans } from '@/lib/diff';
-import { findingsFromResults } from '@/lib/parse';
-import { pagePath } from '@/lib/fingerprint';
-import type { AxeResults, CoverageComparison, DiffedFinding, DiffResult, Finding } from '@/lib/types';
+import { diffScans, type DiffOptions } from '@/lib/diff';
+import { DEFAULT_MATCH_MODE } from '@/lib/identity';
+import { findingNodesFromResults, findingsFromResults } from '@/lib/parse';
+import { scanPageKey, scopedFingerprint } from '@/lib/fingerprint';
+import type { AxeResults, CoverageComparison, DiffedFinding, DiffResult, Finding, FindingNode } from '@/lib/types';
 
-/** Origins may differ between local CI servers. Query/hash state is NOT discarded. */
-export function scanPageKey(url: string): string {
-  try { const u = new URL(url); return pagePath(url) + u.search + u.hash; }
-  catch { return url.trim(); }
-}
+export { scanPageKey } from '@/lib/fingerprint';
+
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object') return '{' + Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>JSON.stringify(k)+':'+canonical(v)).join(',') + '}';
@@ -22,10 +20,15 @@ function group(results: readonly AxeResults[]): Map<string,AxeResults[]> {
   return out;
 }
 function scopedFindings(results: readonly AxeResults[]): Finding[] {
-  return results.flatMap(r=>findingsFromResults([r]).map(f=>({...f,fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint+'|scope:'+scanPageKey(r.url)})));
+  return results.flatMap(r=>findingsFromResults([r]).map(f=>({...f,fingerprint: scopedFingerprint(f)})));
+}
+/** Identity mode: one finding per axe node, with the same page scoping as scopedFindings(). */
+function scopedNodes(results: readonly AxeResults[]): FindingNode[] {
+  return findingNodesFromResults(results).map(f=>({...f,fingerprint: scopedFingerprint(f)}));
 }
 /** Compose the existing finding diff with observed page/configuration evidence. */
-export function compareScans(current: readonly AxeResults[], baseline: readonly AxeResults[] | null): DiffResult {
+export function compareScans(current: readonly AxeResults[], baseline: readonly AxeResults[] | null, options: DiffOptions = {}): DiffResult {
+  const mode = options.match ?? DEFAULT_MATCH_MODE;
   const next=group(current), base=group(baseline??[]);
   const coverage: CoverageComparison={status:'complete',issues:[],pages:[],unassessedScope:[
     'Only supplied page/query/hash states are assessed; undiscovered pages and interactions are unassessed.',
@@ -49,14 +52,36 @@ export function compareScans(current: readonly AxeResults[], baseline: readonly 
     if([...a].some(r=>(r.incomplete?.length??0)>0))issue(key,'axe-needs-review','axe incomplete results require human review; they are not passes or accepted fixes.',false);
     coverage.pages.push({page:key,current:a.length,baseline:b.length,comparable:!blocked.has(key)});
   }
-  const d=diffScans(scopedFindings(current),baseline===null?null:scopedFindings(baseline));
+  const d=mode==='fingerprint'
+    ?diffScans(scopedFindings(current),baseline===null?null:scopedFindings(baseline),{match:'fingerprint'})
+    :diffScans(scopedNodes(current),baseline===null?null:scopedNodes(baseline),{match:'identity'});
+  for (const f of [...d.newFindings, ...d.stillOpen]) {
+    if (f.identityAmbiguous) issue(scanPageKey(f.url), 'identity-ambiguous', `${f.ruleId}: ${f.assessmentReason}`, false);
+  }
   const unassessed:DiffedFinding[]=[];
   d.fixedFindings=d.fixedFindings.filter(f=>{
     const key=scanPageKey(f.url);
+    // Identity-matched pairs are already still-open; only nodes left unmatched on the same page/rule count as relocated.
     const relocated=d.newFindings.some(n=>scanPageKey(n.url)===key && n.ruleId===f.ruleId);
     const incomplete=next.get(key)?.some(r=>r.incomplete?.some(v=>v.id===f.ruleId));
     const reason=blocked.has(key)?'Scan coverage is missing, failed or materially incomparable.':relocated?'A selector changed or another occurrence was found; resolution is unverified.':incomplete?'axe reported this rule as incomplete; manual review is needed.':null;
-    if(reason){unassessed.push({...f,status:'unassessed',assessmentReason:reason});return false;}
+    if (reason) {
+      const { nodeCounts, ...finding } = f;
+      const occurrences = nodeCounts?.fixed ?? 1;
+      if (d.occurrenceCounts) {
+        d.occurrenceCounts.fixed -= occurrences;
+        d.occurrenceCounts.unassessed += occurrences;
+      }
+      unassessed.push({
+        ...finding,
+        status: 'unassessed',
+        assessmentReason: reason,
+        ...(d.occurrenceCounts && {
+          nodeCounts: { baseline: nodeCounts?.baseline ?? 1, current: nodeCounts?.current ?? 0, unassessed: occurrences },
+        }),
+      });
+      return false;
+    }
     return true;
   });
   coverage.unassessedFindings=unassessed.length;

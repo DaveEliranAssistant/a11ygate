@@ -241,6 +241,8 @@ function runCli(markdownPath, jsonPath) {
   for (const file of splitPaths(process.env.A11Y_BASELINE)) args.push('--baseline', file);
   // Explicit Action inputs are flags; empty inputs fall through to env/YAML/defaults.
   if ((process.env.A11Y_THRESHOLD || '').trim()) args.push('--threshold', process.env.A11Y_THRESHOLD.trim());
+  const match = (process.env.A11Y_MATCH || '').trim();
+  if (match) args.push('--match', match);
   args.push('--markdown', markdownPath, '--json', jsonPath);
   const update = (process.env.A11Y_UPDATE_BASELINE || '').trim();
   if (update) args.push('--update-baseline', update);
@@ -275,6 +277,12 @@ function writeResultOutputs(jsonPath, exitCode) {
     setOutput('new', report.counts?.new ?? '');
     setOutput('fixed', report.counts?.fixed ?? '');
     setOutput('still-open', report.counts?.stillOpen ?? '');
+    if (report.groupedCounts) {
+      setOutput('unassessed', report.counts.unassessed);
+      for (const [key, count] of Object.entries(report.groupedCounts)) {
+        setOutput(`${key === 'stillOpen' ? 'still-open' : key}-groups`, count);
+      }
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'could not read the JSON result';
     process.stderr.write(`A11yGate could not read the JSON result: ${message}\n`);
