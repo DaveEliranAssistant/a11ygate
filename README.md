@@ -215,6 +215,19 @@ npx @qe-atlas/a11ygate --current home.json --current cart.json --threshold criti
 
 `--update-baseline` writes the current results as the next baseline and still uses the gate's exit code, so a run with new violations does not pass just because the file was updated. More detail is in `packages/cli/README.md`.
 
+### Baseline matching
+
+The saved axe JSON gate uses `--match identity` by default. It compares nodes within the
+same page state and axe rule, reports selector changes on still-open findings, and
+shows partial fixes when multiple nodes share a fingerprint. Existing axe JSON
+baselines work as-is. Nodes without an HTML snippet fall back to fingerprint
+matching, and recorded ancestry or XPath supplies additional matching evidence.
+
+Identical replacements can resemble existing findings. Review selector-change
+notes and ambiguity warnings, or use `--match fingerprint` for 0.2.0 comparison
+behavior. The same option is available as `match` in `.a11ygate.yml` and as the
+Action's `match` input.
+
 ### Pilot scope estimate
 
 `a11ygate estimate <url>` produces Markdown and JSON from a bounded static-HTML

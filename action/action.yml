@@ -17,6 +17,10 @@ inputs:
     description: Impact threshold. minor, moderate, serious, critical, or none. Omit to use env, .a11ygate.yml failOn, or serious.
     required: false
     default: ''
+  match:
+    description: Baseline matching mode. Omit to use configuration or the CLI default.
+    required: false
+    default: ''
   markdown:
     description: File path for the Markdown summary. A temporary file is used when this is empty.
     required: false
@@ -80,6 +84,7 @@ runs:
         A11Y_CURRENT: ${{ inputs.current }}
         A11Y_BASELINE: ${{ inputs.baseline }}
         A11Y_THRESHOLD: ${{ inputs.threshold }}
+        A11Y_MATCH: ${{ inputs.match }}
         A11Y_MARKDOWN: ${{ inputs.markdown }}
         A11Y_JSON: ${{ inputs.json }}
         A11Y_UPDATE_BASELINE: ${{ inputs.update-baseline }}

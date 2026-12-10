@@ -1,3 +1,4 @@
+import { DEFAULT_MATCH_MODE } from '@/lib/identity';
 import { AUTOMATED_TESTING_DISCLAIMER } from '@/lib/copy';
 
 export function helpText(): string {
@@ -39,6 +40,9 @@ Options:
                                Exit 1 only when a new finding is at or above this impact.
   -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
+      --match <mode>           Baseline comparison: identity or fingerprint (default: ${DEFAULT_MATCH_MODE}).
+                               identity keeps a finding still-open when its selector changed but the
+                               element (axe html/ancestry) is the same; fingerprint reproduces 0.2.0.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
       --manual-evidence <file> Import schemaVersion 1 human evidence separately from automated checks.
       --format <fmt>           Output format: junit, sarif, json, md, or gitlab-codequality. Repeat or comma-separate for several.

@@ -164,13 +164,20 @@ export function formatReportFromGate(input: {
   findings: readonly DiffedFinding[];
 }): FormatReport {
   const pages = [...new Set(input.currentResults.map((result) => result.url))];
-  const statusByFingerprint = new Map(input.findings.map((finding) => [finding.fingerprint, finding.status]));
+  const gateFindings = new Map<string, DiffedFinding>();
+  for (const finding of input.findings) {
+    // A fingerprint can have both new and retained occurrences. Export the new representative.
+    const previous = gateFindings.get(finding.fingerprint);
+    if (previous?.status !== 'new') gateFindings.set(finding.fingerprint, finding);
+  }
   // Current violations only; status is copied from the gate diff when present.
   const resultsByUrl = new Map(input.currentResults.map((result) => [result.url, result]));
   const findings = findingsFromResults(input.currentResults).map((finding, index) => {
+    const gateFinding = gateFindings.get(finding.fingerprint);
+    const representative = gateFinding?.status === 'new' && gateFinding.nodeCounts ? gateFinding : finding;
     const scanFinding = toScanFinding(finding, resultsByUrl.get(finding.url)!);
     return {
-      ...formatFindingFromDiffed({ ...finding, status: statusByFingerprint.get(finding.fingerprint) ?? 'new' }),
+      ...formatFindingFromDiffed({ ...representative, status: gateFinding?.status ?? 'new' }),
       baselineIdentity: baselineFingerprint(scanFinding, index),
     };
   });

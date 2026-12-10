@@ -106,7 +106,7 @@ it('writes the GitLab sidecar through report --baseline', async () => {
   try {
     await writeFile(path.join(cwd, 'scan.json'), JSON.stringify(fixture()));
     await writeFile(path.join(cwd, 'baseline.json'), JSON.stringify(baseline()));
-    expect(await run(['report', 'scan.json', '--baseline', 'baseline.json', '--out-dir', 'out', '--format', 'junit,sarif,gitlab-codequality'], { cwd, now: () => now, stdout: () => {}, stderr: () => {} })).toBe(1);
+    expect(await run(['report', 'scan.json', '--baseline', 'baseline.json', '--out-dir', 'out', '--format', 'junit,sarif,gitlab-codequality'], { cwd, env: { NODE_ENV: 'test' }, now: () => now, stdout: () => {}, stderr: () => {} })).toBe(1);
     expect(JSON.parse(await readFile(path.join(cwd, 'out/codequality-decided.json'), 'utf8')).findings).toHaveLength(4);
     expect(JSON.parse(await readFile(path.join(cwd, 'out/a11ygate-scan.gitlab-codequality.json'), 'utf8'))).toHaveLength(2);
   } finally {

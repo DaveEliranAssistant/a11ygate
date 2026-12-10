@@ -134,6 +134,12 @@
       "minLength": 1,
       "x-cli": ["--baseline", "-b"]
     },
+    "match": {
+      "description": "ci baseline comparison: identity also pairs nodes whose selector changed by element identity from the axe HTML, ancestry or XPath; fingerprint reproduces 0.2.0 fingerprint-only matching.",
+      "type": "string",
+      "enum": ["identity", "fingerprint"],
+      "x-cli": ["--match"]
+    },
     "formats": {
       "description": "Extra report formats written to outDir.",
       "type": "array",

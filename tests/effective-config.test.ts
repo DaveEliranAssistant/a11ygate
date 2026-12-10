@@ -70,7 +70,7 @@ describe('every schema key reaches an effective command option', () => {
   it('fails on schema drift, including nested auth properties', () => {
     expect(Object.keys(CONFIG_WIRING).sort()).toEqual(leaves(CONFIG_SCHEMA).sort());
     expect([...new Set(Object.keys(CONFIG_WIRING).map(key => key.split('.')[0]))].sort()).toEqual(Object.keys(CONFIG_SCHEMA.properties!).sort());
-    expect([...cases.map(([key]) => key), 'modelFixes', 'ciTarget'].sort()).toEqual(leaves(CONFIG_SCHEMA).sort());
+    expect([...cases.map(([key]) => key), 'modelFixes', 'ciTarget', 'match'].sort()).toEqual(leaves(CONFIG_SCHEMA).sort());
     expect(CONFIG_SCHEMA.properties?.auth?.type).toBe('object'); // auth is the container for all five covered leaves.
     expect(Object.values(CONFIG_WIRING).every(w => w.commands.length > 0)).toBe(true);
   });
@@ -83,6 +83,15 @@ describe('every schema key reaches an effective command option', () => {
     expect(parsed).toMatchObject({ ok: true, options: { [destination]: expected } });
     const defaults = parseScanArgs(['https://site.test/']);
     expect(defaults.ok && defaults.options[destination as keyof typeof defaults.options]).not.toEqual(expected);
+  });
+  it('applies match to the saved-results gate with flag, environment and YAML precedence', () => {
+    const repoConfig = 'match: fingerprint';
+    const yaml = loadEffectiveConfig('ci', [], { repoConfig, env: {} });
+    expect(parseArgs(yaml.argv)).toMatchObject({ ok: true, options: { match: 'fingerprint' } });
+    const env = { A11YGATE_MATCH: 'identity' };
+    expect(loadEffectiveConfig('ci', [], { repoConfig, env }).values.match).toBe('identity');
+    expect(loadEffectiveConfig('ci', ['--match', 'fingerprint'], { repoConfig, env }).values.match).toBe('fingerprint');
+    expect(loadEffectiveConfig('scan', [], { repoConfig, env }).argv).not.toContain('--match');
   });
   it('reads ciTarget as repository metadata for doctor without injecting scan flags', async () => {
     const cwd = await workspace('ciTarget: gitlab\n');

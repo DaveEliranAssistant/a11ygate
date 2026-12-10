@@ -23,7 +23,18 @@ function findingLine(finding: DiffResult['all'][number]): string {
   const selector = finding.selector.replace(/`/g, "'");
   const impact = finding.impact ?? 'unspecified';
   const guidance = findingGuidance(finding);
-  return `- **${cell(finding.ruleId)}** (${impact}) on \`${cell(finding.url)}\` — \`${cell(selector)}\` — ${cell(finding.help)} — ${cell(formatStandards(finding.tags))}\n  - Affected element: \`${cell(finding.html)}\`; fingerprint: \`${cell(finding.fingerprint)}\`.\n  - User impact: ${cell(guidance.userImpact)}\n  - Remediation: ${cell(guidance.remediation)}\n  - Verification: ${guidance.verification.map(cell).join(' ')}${finding.assessmentReason ? '\n  - Assessment: '+cell(finding.assessmentReason) : ''}`;
+  return `- **${cell(finding.ruleId)}** (${impact}) on \`${cell(finding.url)}\` — \`${cell(selector)}\` — ${cell(finding.help)} — ${cell(formatStandards(finding.tags))}\n  - Affected element: \`${cell(finding.html)}\`; fingerprint: \`${cell(finding.fingerprint)}\`.\n  - User impact: ${cell(guidance.userImpact)}\n  - Remediation: ${cell(guidance.remediation)}\n  - Verification: ${guidance.verification.map(cell).join(' ')}${finding.assessmentReason ? '\n  - Assessment: '+cell(finding.assessmentReason) : ''}${matchLine(finding)}`;
+}
+
+/** Identity-mode notes; empty for fingerprint mode and for plain fingerprint matches. */
+function matchLine(finding: DiffResult['all'][number]): string {
+  const selector = (value: string) => cell(value.replace(/`/g, "'"));
+  const notes = (finding.selectorChanges ?? []).map(
+    (change) => `still open (selector changed: \`${selector(change.previousSelector)}\` -> \`${selector(change.selector)}\`)`,
+  );
+  const counts = finding.nodeCounts;
+  if (counts?.fixed !== undefined) notes.push(`${counts.fixed} of ${counts.baseline} nodes fixed`);
+  return notes.map((note) => '\n  - ' + note).join('');
 }
 
 function section(title: string, findings: DiffResult['all']): string[] {

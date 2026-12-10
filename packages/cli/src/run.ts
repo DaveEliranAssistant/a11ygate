@@ -107,6 +107,12 @@ function findingJson(finding: DiffedFinding) {
   return {
     status: finding.status,
     assessmentReason: finding.assessmentReason,
+    matchedBy: finding.matchedBy,
+    previousFingerprint: finding.previousFingerprint,
+    previousSelector: finding.previousSelector,
+    selectorChanges: finding.selectorChanges,
+    nodeCounts: finding.nodeCounts,
+    identityAmbiguous: finding.identityAmbiguous,
     guidance: findingGuidance(finding),
     fingerprint: finding.fingerprint,
     ruleId: finding.ruleId,
@@ -306,7 +312,7 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     if (!manual.ok) { stderr(manual.error + '\n'); return 2; }
     manualChecks = manual.checks;
   }
-  const diff = compareScans(current.results, baselineResults);
+  const diff = compareScans(current.results, baselineResults, { match: options.match });
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === 'INCOMPLETE'
     ? 'Missing, failed or materially incomparable scan coverage prevents a regression PASS.'

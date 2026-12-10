@@ -47,7 +47,7 @@ export function Exports({
       <h3>Review baseline acceptance</h3>
       <p>{review.warning}</p>
       <p>{review.newlyAccepted.length} newly accepted; {review.retained.length} retained; {review.noLongerObserved.length} no longer observed; {review.unassessed.length} unassessed. No baseline is committed or approved automatically.</p>
-      <ul>{review.acceptedFindings.map(f => <li key={f.fingerprint}><code>{f.fingerprint}</code> — {f.ruleId} ({f.impact ?? 'unspecified'}) on <code>{f.url}</code>, element <code>{f.selector}</code>; {f.status === 'new' ? 'newly accepted debt' : 'retained debt'}</li>)}</ul>
+      <ul>{review.acceptedFindings.map(f => <li key={`${f.status}-${f.fingerprint}`}><code>{f.fingerprint}</code> — {f.ruleId} ({f.impact ?? 'unspecified'}) on <code>{f.url}</code>, element <code>{f.selector}</code>; {f.status === 'new' ? 'newly accepted debt' : 'retained debt'}</li>)}</ul>
       {diff.coverage?.status === 'incomplete' ? <p className="alert">Baseline export is blocked until scan coverage is repaired.</p> : null}
       <div className="row-actions">
         <button

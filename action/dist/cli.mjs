@@ -93,6 +93,14 @@ function pagePath(url) {
 function fingerprint(ruleId, selector, url) {
   return `${ruleId}|${normaliseSelector(selector)}|${pagePath(url)}`;
 }
+function scanPageKey(url) {
+  try {
+    const u = new URL(url);
+    return pagePath(url) + u.search + u.hash;
+  } catch {
+    return url.trim();
+  }
+}
 
 // lib/gate.ts
 var RANK = {
@@ -212,6 +220,148 @@ function groupSharedComponents(findings) {
 import { mkdir as mkdir12, readFile as readFile12, realpath as realpath3, stat as stat7, lstat as lstat6, writeFile as writeFile11 } from "node:fs/promises";
 import path24 from "node:path";
 import { fileURLToPath } from "node:url";
+
+// lib/identity.ts
+var DEFAULT_MATCH_MODE = "identity";
+function isMatchMode(value) {
+  return value === "identity" || value === "fingerprint";
+}
+var FIX_PRONE = /* @__PURE__ */ new Set(["id", "class", "style", "for", "role", "tabindex", "title", "alt", "lang", "hidden", "inert", "name", "width", "height"]);
+function fixProne(name) {
+  return FIX_PRONE.has(name) || name.startsWith("aria-") || name.startsWith("data-");
+}
+var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+function decodeEntities(text) {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (match, name) => {
+    const lower = name.toLowerCase();
+    if (lower.startsWith("#")) {
+      const code3 = lower.startsWith("#x") ? Number.parseInt(lower.slice(2), 16) : Number(lower.slice(1));
+      return code3 > 0 && code3 <= 1114111 && !(code3 >= 55296 && code3 <= 57343) ? String.fromCodePoint(code3) : "\uFFFD";
+    }
+    return Object.hasOwn(ENTITIES, lower) ? ENTITIES[lower] : match;
+  });
+}
+var OPEN_TAG = /^\s*<([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/;
+var ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+function flatten(value) {
+  if (!Array.isArray(value) || value.length === 0) return void 0;
+  const parts = [];
+  for (const part of value) {
+    if (typeof part === "string" && part.trim()) parts.push(part.trim());
+    else if (Array.isArray(part) && part.length > 0 && part.every((p) => typeof p === "string" && p.trim())) parts.push(part.join(" "));
+    else return void 0;
+  }
+  return JSON.stringify(parts);
+}
+function nodeIdentity(node) {
+  if (typeof node.html !== "string") return null;
+  const open2 = OPEN_TAG.exec(node.html);
+  if (!open2) return null;
+  const tag = open2[1].toLowerCase();
+  const attrs = [];
+  for (const m of (open2[2] ?? "").matchAll(ATTRIBUTE)) {
+    const name = m[1].toLowerCase();
+    if (fixProne(name)) continue;
+    const value = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
+    attrs.push([name, value]);
+  }
+  attrs.sort(([a], [b]) => a.localeCompare(b));
+  const rest = node.html.slice(open2[0].length);
+  const text = decodeEntities(rest.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>?/g, " ")).replace(/\s+/g, " ").trim();
+  const identity = { tag, attrKey: attrs.length ? JSON.stringify(attrs) : "", text };
+  const ancestry = flatten(node.ancestry);
+  const xpath = ancestry ? void 0 : flatten(node.xpath);
+  if (ancestry) identity.path = "a:" + ancestry;
+  else if (xpath) identity.path = "x:" + xpath;
+  return identity;
+}
+function isInformative(identity) {
+  return !!identity && (identity.attrKey !== "" || identity.text !== "");
+}
+function content(identity) {
+  return JSON.stringify([identity.tag, identity.attrKey, identity.text]);
+}
+var LEVELS = [
+  // L0: same fingerprint and complete identity. Leave unequal groups for later passes.
+  { key: (n) => n.identity ? JSON.stringify([n.fingerprint, n.identity.tag, n.identity.attrKey, n.identity.text, n.identity.path]) : null, pairing: "equal" },
+  // L1: same structural path + tag + attribute key (both sides recorded ancestry/xpath).
+  { key: (n) => n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null, pairing: "equal" },
+  // L2: same content identity, k-th to k-th when counts are equal.
+  { key: (n) => isInformative(n.identity) ? content(n.identity) : null, pairing: "equal" },
+  // L3: same content identity, unique on both sides.
+  { key: (n) => isInformative(n.identity) ? content(n.identity) : null, pairing: "unique" },
+  // Fallback: same fingerprint (the 0.2.0 behaviour).
+  { key: (n) => n.fingerprint, pairing: "all", fingerprintFallback: true }
+];
+function bucketOf(node) {
+  return JSON.stringify([node.pageKey, node.ruleId]);
+}
+function append(groups, key, index) {
+  const group2 = groups.get(key);
+  if (group2) group2.push(index);
+  else groups.set(key, [index]);
+}
+function matchNodes(baseline, current) {
+  const result = {
+    currentToBaseline: /* @__PURE__ */ new Map(),
+    baselineToCurrent: /* @__PURE__ */ new Map(),
+    ambiguousCurrent: /* @__PURE__ */ new Set()
+  };
+  const buckets = /* @__PURE__ */ new Map();
+  baseline.forEach((node, i) => {
+    const key = bucketOf(node);
+    const entry = buckets.get(key) ?? { b: [], c: [] };
+    entry.b.push(i);
+    buckets.set(key, entry);
+  });
+  current.forEach((node, i) => {
+    const key = bucketOf(node);
+    const entry = buckets.get(key) ?? { b: [], c: [] };
+    entry.c.push(i);
+    buckets.set(key, entry);
+  });
+  for (const { b, c } of buckets.values()) {
+    if (b.length === 0 || c.length === 0) continue;
+    for (const level of LEVELS) {
+      if (level.fingerprintFallback) {
+        const unresolved = new Set(b.flatMap((i) => {
+          const identity = baseline[i].identity;
+          return !result.baselineToCurrent.has(i) && isInformative(identity) ? [content(identity)] : [];
+        }));
+        for (const i of c) {
+          const identity = current[i].identity;
+          if (!result.currentToBaseline.has(i) && isInformative(identity) && unresolved.has(content(identity))) {
+            result.ambiguousCurrent.add(i);
+          }
+        }
+      }
+      const groupsB = /* @__PURE__ */ new Map();
+      const groupsC = /* @__PURE__ */ new Map();
+      for (const i of b) {
+        if (result.baselineToCurrent.has(i)) continue;
+        const key = level.key(baseline[i]);
+        if (key !== null) append(groupsB, key, i);
+      }
+      for (const i of c) {
+        if (result.currentToBaseline.has(i)) continue;
+        const key = level.key(current[i]);
+        if (key !== null) append(groupsC, key, i);
+      }
+      for (const [key, bs] of groupsB) {
+        const cs = groupsC.get(key);
+        if (!cs) continue;
+        if (level.pairing === "equal" && bs.length !== cs.length) continue;
+        if (level.pairing === "unique" && (bs.length !== 1 || cs.length !== 1)) continue;
+        const count = Math.min(bs.length, cs.length);
+        for (let k = 0; k < count; k += 1) {
+          result.baselineToCurrent.set(bs[k], cs[k]);
+          result.currentToBaseline.set(cs[k], bs[k]);
+        }
+      }
+    }
+  }
+  return result;
+}
 
 // lib/copy.ts
 var DISCLAIMER = "Automated checks cover only part of WCAG; this is evidence, not certification.";
@@ -441,11 +591,11 @@ function dedupeFindings(results, interactionStates = false) {
         const existing = merged.get(key);
         const engines = [.../* @__PURE__ */ new Set([...existing?.engines ?? [], result.engine])].sort();
         const enginesRan = enginesByPage.get(page).size;
-        const representative = existing && impactRank(existing.impact) >= impactRank(f.impact) ? existing : f;
+        const representative2 = existing && impactRank(existing.impact) >= impactRank(f.impact) ? existing : f;
         const states = interactionStates ? [.../* @__PURE__ */ new Set([...existing?.states ?? [], ...new URL(result.url).hash ? [result.url] : []])] : [];
         merged.set(key, {
-          ...representative,
-          url: interactionStates ? representative.url : page,
+          ...representative2,
+          url: interactionStates ? representative2.url : page,
           ...states.length ? { states } : {},
           wcagSc: sc ? [sc] : [],
           engines,
@@ -752,15 +902,21 @@ function validateNode(value, path25) {
   if (!isRecord(value)) return `${path25} must be an object`;
   const target = readTarget(value.target, path25);
   if (typeof target === "string") return target;
-  if (typeof value.html !== "string") return `${path25}.html must be a string`;
+  if (value.html !== void 0 && typeof value.html !== "string") return `${path25}.html must be a string`;
   const node = {
     target,
-    html: value.html
+    html: value.html ?? ""
   };
   if (Object.prototype.hasOwnProperty.call(value, "impact")) {
     const impact = readImpact(value.impact, `${path25}.impact`);
     if (!impact.ok) return impact.error;
     node.impact = impact.impact;
+  }
+  for (const key of ["ancestry", "xpath"]) {
+    const raw2 = value[key];
+    if (raw2 === void 0) continue;
+    const flat = readTarget(raw2, path25);
+    if (typeof flat !== "string") node[key] = flat;
   }
   return node;
 }
@@ -935,6 +1091,18 @@ function parseAxeDocuments(documents) {
 }
 function findingsFromResults(results) {
   const byFingerprint = /* @__PURE__ */ new Map();
+  for (const finding2 of collectFindings(results, (_node, finding3) => finding3)) {
+    const existing = byFingerprint.get(finding2.fingerprint);
+    if (!existing || impactRank(finding2.impact) > impactRank(existing.impact)) {
+      byFingerprint.set(finding2.fingerprint, finding2);
+    }
+  }
+  return [...byFingerprint.values()].sort(
+    (a, b) => a.path.localeCompare(b.path) || a.ruleId.localeCompare(b.ruleId) || a.selector.localeCompare(b.selector)
+  );
+}
+function collectFindings(results, convert) {
+  const findings = [];
   for (const result of results) {
     const path25 = pagePath(result.url);
     for (const violation of result.violations) {
@@ -955,16 +1123,18 @@ function findingsFromResults(results) {
           engineVersion: result.testEngine.version,
           timestamp: result.timestamp
         };
-        const existing = byFingerprint.get(finding2.fingerprint);
-        if (!existing || impactRank(finding2.impact) > impactRank(existing.impact)) {
-          byFingerprint.set(finding2.fingerprint, finding2);
-        }
+        findings.push(convert(node, finding2));
       }
     }
   }
-  return [...byFingerprint.values()].sort(
-    (a, b) => a.path.localeCompare(b.path) || a.ruleId.localeCompare(b.ruleId) || a.selector.localeCompare(b.selector)
-  );
+  return findings;
+}
+function findingNodesFromResults(results) {
+  return collectFindings(results, (node, finding2) => ({
+    ...finding2,
+    pageKey: scanPageKey(finding2.url),
+    identity: nodeIdentity(node)
+  }));
 }
 
 // lib/scan/engines/normalized.ts
@@ -1124,7 +1294,16 @@ function findingLine(finding2) {
   - Affected element: \`${cell(finding2.html)}\`; fingerprint: \`${cell(finding2.fingerprint)}\`.
   - User impact: ${cell(guidance.userImpact)}
   - Remediation: ${cell(guidance.remediation)}
-  - Verification: ${guidance.verification.map(cell).join(" ")}${finding2.assessmentReason ? "\n  - Assessment: " + cell(finding2.assessmentReason) : ""}`;
+  - Verification: ${guidance.verification.map(cell).join(" ")}${finding2.assessmentReason ? "\n  - Assessment: " + cell(finding2.assessmentReason) : ""}${matchLine(finding2)}`;
+}
+function matchLine(finding2) {
+  const selector = (value) => cell(value.replace(/`/g, "'"));
+  const notes = (finding2.selectorChanges ?? []).map(
+    (change) => `still open (selector changed: \`${selector(change.previousSelector)}\` -> \`${selector(change.selector)}\`)`
+  );
+  const counts = finding2.nodeCounts;
+  if (counts?.fixed !== void 0) notes.push(`${counts.fixed} of ${counts.baseline} nodes fixed`);
+  return notes.map((note) => "\n  - " + note).join("");
 }
 function section(title, findings) {
   if (findings.length === 0) return [`## ${title}`, "", "None.", ""];
@@ -1684,8 +1863,8 @@ function buildScanReport(input) {
         const key = JSON.stringify([normalizeUrl(finding2.pageUrl), finding2.fingerprint]);
         const existing = unique.get(key);
         const states = [.../* @__PURE__ */ new Set([...existing?.states ?? [], ...new URL(finding2.pageUrl).hash ? [finding2.pageUrl] : []])];
-        const representative = existing && impactRank(existing.impact) >= impactRank(finding2.impact) ? existing : finding2;
-        unique.set(key, { ...representative, ...states.length ? { states } : {} });
+        const representative2 = existing && impactRank(existing.impact) >= impactRank(finding2.impact) ? existing : finding2;
+        unique.set(key, { ...representative2, ...states.length ? { states } : {} });
       }
       findings.splice(0, findings.length, ...unique.values());
     }
@@ -2072,12 +2251,18 @@ function formatFindingFromDiffed(finding2) {
 }
 function formatReportFromGate(input) {
   const pages = [...new Set(input.currentResults.map((result) => result.url))];
-  const statusByFingerprint = new Map(input.findings.map((finding2) => [finding2.fingerprint, finding2.status]));
+  const gateFindings = /* @__PURE__ */ new Map();
+  for (const finding2 of input.findings) {
+    const previous = gateFindings.get(finding2.fingerprint);
+    if (previous?.status !== "new") gateFindings.set(finding2.fingerprint, finding2);
+  }
   const resultsByUrl = new Map(input.currentResults.map((result) => [result.url, result]));
   const findings = findingsFromResults(input.currentResults).map((finding2, index) => {
+    const gateFinding = gateFindings.get(finding2.fingerprint);
+    const representative2 = gateFinding?.status === "new" && gateFinding.nodeCounts ? gateFinding : finding2;
     const scanFinding = toScanFinding(finding2, resultsByUrl.get(finding2.url));
     return {
-      ...formatFindingFromDiffed({ ...finding2, status: statusByFingerprint.get(finding2.fingerprint) ?? "new" }),
+      ...formatFindingFromDiffed({ ...representative2, status: gateFinding?.status ?? "new" }),
       baselineIdentity: baselineFingerprint(scanFinding, index)
     };
   });
@@ -2114,7 +2299,8 @@ var VALUE_FLAGS = {
   "--update-baseline": "updateBaseline",
   "--manual-evidence": "manualEvidence",
   "--format": "format",
-  "--out-dir": "outDir"
+  "--out-dir": "outDir",
+  "--match": "match"
 };
 function flagName(token) {
   const eq = token.indexOf("=");
@@ -2131,7 +2317,8 @@ function parseArgs(argv2) {
         current: [],
         baseline: [],
         threshold: "serious",
-        formats: []
+        formats: [],
+        match: DEFAULT_MATCH_MODE
       }
     };
   }
@@ -2144,6 +2331,7 @@ function parseArgs(argv2) {
   let manualEvidence;
   let formats = [];
   let outDir;
+  let match = DEFAULT_MATCH_MODE;
   let help = false;
   let version = false;
   let thresholdText;
@@ -2183,7 +2371,10 @@ function parseArgs(argv2) {
     else if (field === "updateBaseline") updateBaseline = value;
     else if (field === "manualEvidence") manualEvidence = value;
     else if (field === "outDir") outDir = value;
-    else {
+    else if (field === "match") {
+      if (!isMatchMode(value)) return { ok: false, error: `Unknown match mode "${value}". Use identity or fingerprint.` };
+      match = value;
+    } else {
       const parsed = parseFormatList(value);
       if (!parsed.ok) return { ok: false, error: parsed.error };
       formats = mergeFormats(formats, parsed.formats);
@@ -2200,7 +2391,7 @@ function parseArgs(argv2) {
   }
   return {
     ok: true,
-    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir }
+    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir, match }
   };
 }
 
@@ -2244,6 +2435,9 @@ Options:
                                Exit 1 only when a new finding is at or above this impact.
   -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
+      --match <mode>           Baseline comparison: identity or fingerprint (default: ${DEFAULT_MATCH_MODE}).
+                               identity keeps a finding still-open when its selector changed but the
+                               element (axe html/ancestry) is the same; fingerprint reproduces 0.2.0.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
       --manual-evidence <file> Import schemaVersion 1 human evidence separately from automated checks.
       --format <fmt>           Output format: junit, sarif, json, md, or gitlab-codequality. Repeat or comma-separate for several.
@@ -2797,6 +2991,12 @@ var a11ygate_schema_default = {
       minLength: 1,
       "x-cli": ["--baseline", "-b"]
     },
+    match: {
+      description: "ci baseline comparison: identity also pairs nodes whose selector changed by element identity from the axe HTML, ancestry or XPath; fingerprint reproduces 0.2.0 fingerprint-only matching.",
+      type: "string",
+      enum: ["identity", "fingerprint"],
+      "x-cli": ["--match"]
+    },
     formats: {
       description: "Extra report formats written to outDir.",
       type: "array",
@@ -3229,10 +3429,10 @@ function parseConfigYaml(text) {
   for (let index = 0; index < raw2.length; index++) {
     const source = raw2[index];
     if (/^\t/.test(source)) return { ok: false, errors: [`line ${index + 1}: use spaces, not tabs, for indentation.`] };
-    const content = stripComment(source);
-    if (!content.trim() || lines.length === 0 && content.trim() === "---") continue;
-    if (content.trim() === "---" || content.trim() === "...") return { ok: false, errors: [`line ${index + 1}: use a single YAML document.`] };
-    lines.push({ indent: content.length - content.trimStart().length, text: content.trim(), number: index + 1 });
+    const content2 = stripComment(source);
+    if (!content2.trim() || lines.length === 0 && content2.trim() === "---") continue;
+    if (content2.trim() === "---" || content2.trim() === "...") return { ok: false, errors: [`line ${index + 1}: use a single YAML document.`] };
+    lines.push({ indent: content2.length - content2.trimStart().length, text: content2.trim(), number: index + 1 });
   }
   if (lines.length === 0) return { ok: true, value: {} };
   try {
@@ -3383,6 +3583,7 @@ var CONFIG_WIRING = {
   engines: { flag: "--engines", commands: ["scan", "doctor"], default: ["axe"] },
   modelFixes: { flag: "--model-fixes", commands: ["doctor"], default: false, env: ["A11Y_MODEL_FIXES"], reason: "Repository consent is mandatory; scan/ci do not generate model fixes. The Action uses this switch for suggestions." },
   baseline: { flag: "--baseline", aliases: ["-b"], commands: reports, default: null, env: ["A11Y_BASELINE"] },
+  match: { flag: "--match", commands: ["ci"], default: DEFAULT_MATCH_MODE },
   formats: { flag: "--format", commands: reports, default: [] },
   outDir: { flag: "--out-dir", commands: reports, default: null },
   delayMs: { flag: "--delay-ms", commands: scan, default: 1e3 },
@@ -6590,8 +6791,8 @@ async function writeScanReport(report, options, io, engine) {
 `, "utf8");
       }
     }
-    for (const [file, content] of targets) {
-      if (file) await writeFile3(path8.resolve(cwd, file), content, "utf8");
+    for (const [file, content2] of targets) {
+      if (file) await writeFile3(path8.resolve(cwd, file), content2, "utf8");
     }
   } catch (error) {
     const code3 = error.code;
@@ -6776,7 +6977,7 @@ ${results.map((p) => `| ${p.name} | ${p.status} | ${p.counts.findings} | [Output
 ${results.map((p) => `  <testsuite name="${escapeXml(p.name)}" tests="1" failures="${p.status === "failed" ? 1 : 0}" errors="${p.status === "errored" ? 1 : 0}"><properties><property name="disclaimer" value="${escapeXml(AUTOMATED_TESTING_DISCLAIMER)}"/></properties><testcase name="project-gate" classname="${escapeXml(p.name)}">${p.status === "passed" ? "" : `<${p.status === "errored" ? "error" : "failure"} message="${escapeXml(p.reason)}"/>`}</testcase></testsuite>`).join("\n")}
 </testsuites>
 `;
-    for (const [i, content] of [JSON.stringify(summary, null, 2) + "\n", markdown, html, junit].entries()) await writeFile4(path9.join(outDir, SUMMARY_FILES[i]), content);
+    for (const [i, content2] of [JSON.stringify(summary, null, 2) + "\n", markdown, html, junit].entries()) await writeFile4(path9.join(outDir, SUMMARY_FILES[i]), content2);
     stdout(markdown);
     return exitCode;
   } catch (error) {
@@ -9077,7 +9278,7 @@ function validate(options) {
   if (!Number.isInteger(options.crawl) || options.crawl < 0 || options.crawl > 20) throw new Error("--crawl must be a whole number from 0 to 20.");
   if (!impacts.includes(options.failOn)) throw new Error("--fail-on must be minor, moderate, serious, critical, or none.");
 }
-async function writeStarter(cwd, file, content, force, stdout) {
+async function writeStarter(cwd, file, content2, force, stdout) {
   const root = await realpath2(cwd);
   const parts = file.split("/");
   let parent = root;
@@ -9103,7 +9304,7 @@ async function writeStarter(cwd, file, content, force, stdout) {
   if (info && !info.isFile()) throw new Error(`${file}: refusing to replace a symlink or non-regular file.`);
   const flag = constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (force ? constants.O_TRUNC : constants.O_EXCL);
   try {
-    await writeFile8(destination, content, { encoding: "utf8", flag });
+    await writeFile8(destination, content2, { encoding: "utf8", flag });
   } catch (error) {
     if (!force && error.code === "EEXIST") {
       stdout(`Skipped existing ${file}.
@@ -10769,9 +10970,9 @@ function groqAdapter(options = {}) {
       }
       const body = parseJson(await readCapped(response));
       const choice = isRecord3(body) && Array.isArray(body.choices) ? body.choices[0] : null;
-      const content = isRecord3(choice) && isRecord3(choice.message) ? choice.message.content : null;
-      if (typeof content !== "string") throw new ProviderError("invalid-output", "groq: unexpected response shape", { rejection: "schema" });
-      return draftFromModelText(content, request);
+      const content2 = isRecord3(choice) && isRecord3(choice.message) ? choice.message.content : null;
+      if (typeof content2 !== "string") throw new ProviderError("invalid-output", "groq: unexpected response shape", { rejection: "schema" });
+      return draftFromModelText(content2, request);
     }
   };
 }
@@ -10895,9 +11096,9 @@ function cloudflareAdapter(options = {}) {
       }
       const body = parseJson(await readCapped(response));
       const result = isRecord3(body) && isRecord3(body.result) ? body.result : null;
-      const content = result?.response;
-      if (typeof content !== "string") throw new ProviderError("invalid-output", "cloudflare: unexpected response shape", { rejection: "schema" });
-      return draftFromModelText(content, request);
+      const content2 = result?.response;
+      if (typeof content2 !== "string") throw new ProviderError("invalid-output", "cloudflare: unexpected response shape", { rejection: "schema" });
+      return draftFromModelText(content2, request);
     }
   };
 }
@@ -11227,11 +11428,18 @@ function byLocation(a, b) {
 function indexByFingerprint(findings) {
   const indexed = /* @__PURE__ */ new Map();
   for (const finding2 of findings) {
-    if (!indexed.has(finding2.fingerprint)) indexed.set(finding2.fingerprint, finding2);
+    const existing = indexed.get(finding2.fingerprint);
+    if (!existing || isFindingNode(finding2) && impactRank(finding2.impact) > impactRank(existing.impact)) {
+      indexed.set(finding2.fingerprint, isFindingNode(finding2) ? strip(finding2) : finding2);
+    }
   }
   return indexed;
 }
-function diffScans(current, baseline) {
+function diffScans(current, baseline, options = {}) {
+  const mode = options.match ?? DEFAULT_MATCH_MODE;
+  if (mode === "identity" && (current.some(isFindingNode) || baseline?.some(isFindingNode))) {
+    return diffNodes(current.map(asNode), baseline === null ? null : baseline.map(asNode));
+  }
   const base = indexByFingerprint(baseline ?? []);
   const next = indexByFingerprint(current);
   const newFindings = [];
@@ -11249,6 +11457,9 @@ function diffScans(current, baseline) {
       fixedFindings.push({ ...finding2, status: "fixed" });
     }
   }
+  return assemble(newFindings, fixedFindings, stillOpen);
+}
+function assemble(newFindings, fixedFindings, stillOpen) {
   newFindings.sort(byLocation);
   fixedFindings.sort(byLocation);
   stillOpen.sort(byLocation);
@@ -11258,16 +11469,92 @@ function diffScans(current, baseline) {
   );
   return { newFindings, fixedFindings, stillOpen, all };
 }
+function isFindingNode(finding2) {
+  return "identity" in finding2 && "pageKey" in finding2;
+}
+function asNode(finding2) {
+  return isFindingNode(finding2) ? finding2 : { ...finding2, pageKey: scanPageKey(finding2.url), identity: null };
+}
+function representative(nodes) {
+  return nodes.reduce((best, node) => impactRank(node.impact) > impactRank(best.impact) ? node : best);
+}
+function strip(node) {
+  const { pageKey: pageKey2, identity, ...finding2 } = node;
+  return finding2;
+}
+function groupBy(items, key) {
+  const out = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const id = key(item);
+    const group2 = out.get(id);
+    if (group2) group2.push(item);
+    else out.set(id, [item]);
+  }
+  return out;
+}
+function diffNodes(current, baseline) {
+  const base = baseline ?? [];
+  const match = matchNodes(base, current);
+  const newFindings = [];
+  const stillOpen = [];
+  const fixedFindings = [];
+  const currentIndexed = current.map((node, index) => ({ node, index }));
+  const byFingerprint = ({ node }) => JSON.stringify([node.pageKey, node.fingerprint]);
+  for (const group2 of groupBy(currentIndexed, byFingerprint).values()) {
+    const fresh = group2.filter(({ index }) => !match.currentToBaseline.has(index));
+    const retained = group2.filter(({ index }) => match.currentToBaseline.has(index));
+    if (fresh.length) {
+      const finding2 = { ...strip(representative(fresh.map(({ node }) => node))), status: "new" };
+      if (group2.length > 1) finding2.nodeCounts = { baseline: 0, current: fresh.length };
+      if (fresh.some(({ index }) => match.ambiguousCurrent.has(index))) {
+        finding2.identityAmbiguous = true;
+        finding2.assessmentReason = "Ambiguous element identity. An unmatched occurrence is reported as new.";
+      }
+      newFindings.push(finding2);
+    }
+    if (retained.length) {
+      const finding2 = {
+        ...strip(representative(retained.map(({ node }) => node))),
+        status: "still-open",
+        matchedBy: "fingerprint"
+      };
+      const changes = retained.flatMap(({ node, index }) => {
+        const previous = base[match.currentToBaseline.get(index)];
+        if (previous.fingerprint === node.fingerprint) return [];
+        return [{
+          previousFingerprint: previous.fingerprint,
+          previousSelector: previous.selector,
+          selector: node.selector
+        }];
+      });
+      if (changes.length) {
+        finding2.matchedBy = "identity";
+        finding2.previousFingerprint = changes[0].previousFingerprint;
+        finding2.previousSelector = changes[0].previousSelector;
+        finding2.selectorChanges = changes;
+      }
+      if (group2.length > 1) finding2.nodeCounts = { baseline: retained.length, current: retained.length };
+      if (retained.some(({ index }) => match.ambiguousCurrent.has(index))) {
+        finding2.identityAmbiguous = true;
+        finding2.assessmentReason = "Ambiguous element identity. An occurrence was paired by fingerprint and needs review.";
+      }
+      stillOpen.push(finding2);
+    }
+  }
+  const baseIndexed = base.map((node, index) => ({ node, index }));
+  for (const group2 of groupBy(baseIndexed, byFingerprint).values()) {
+    const gone = group2.filter(({ index }) => !match.baselineToCurrent.has(index));
+    if (!gone.length) continue;
+    const finding2 = { ...strip(representative(gone.map(({ node }) => node))), status: "fixed" };
+    if (group2.length > 1) {
+      finding2.nodeCounts = { baseline: group2.length, current: group2.length - gone.length, fixed: gone.length };
+    }
+    fixedFindings.push(finding2);
+  }
+  return assemble(newFindings, fixedFindings, stillOpen);
+}
 
 // lib/compare.ts
-function scanPageKey(url) {
-  try {
-    const u = new URL(url);
-    return pagePath(url) + u.search + u.hash;
-  } catch {
-    return url.trim();
-  }
-}
 function canonical(value) {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
   if (value && typeof value === "object") return "{" + Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => JSON.stringify(k) + ":" + canonical(v)).join(",") + "}";
@@ -11287,7 +11574,11 @@ function group(results) {
 function scopedFindings(results) {
   return results.flatMap((r) => findingsFromResults([r]).map((f) => ({ ...f, fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint + "|scope:" + scanPageKey(r.url) })));
 }
-function compareScans(current, baseline) {
+function scopedNodes(results) {
+  return findingNodesFromResults(results).map((f) => ({ ...f, fingerprint: f.pageKey === f.path ? f.fingerprint : f.fingerprint + "|scope:" + f.pageKey }));
+}
+function compareScans(current, baseline, options = {}) {
+  const mode = options.match ?? DEFAULT_MATCH_MODE;
   const next = group(current), base = group(baseline ?? []);
   const coverage = { status: "complete", issues: [], pages: [], unassessedScope: [
     "Only supplied page/query/hash states are assessed; undiscovered pages and interactions are unassessed.",
@@ -11313,7 +11604,10 @@ function compareScans(current, baseline) {
     if ([...a].some((r) => (r.incomplete?.length ?? 0) > 0)) issue(key, "axe-needs-review", "axe incomplete results require human review; they are not passes or accepted fixes.", false);
     coverage.pages.push({ page: key, current: a.length, baseline: b.length, comparable: !blocked.has(key) });
   }
-  const d = diffScans(scopedFindings(current), baseline === null ? null : scopedFindings(baseline));
+  const d = mode === "fingerprint" ? diffScans(scopedFindings(current), baseline === null ? null : scopedFindings(baseline), { match: "fingerprint" }) : diffScans(scopedNodes(current), baseline === null ? null : scopedNodes(baseline), { match: "identity" });
+  for (const f of [...d.newFindings, ...d.stillOpen]) {
+    if (f.identityAmbiguous) issue(scanPageKey(f.url), "identity-ambiguous", `${f.ruleId}: ${f.assessmentReason}`, false);
+  }
   const unassessed = [];
   d.fixedFindings = d.fixedFindings.filter((f) => {
     const key = scanPageKey(f.url);
@@ -12236,8 +12530,8 @@ function pidAlive(pid) {
     return error?.code !== "ESRCH";
   }
 }
-function parseLockToken(content) {
-  const match = /^([1-9]\d*) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) (\S+) ([\s\S]*)$/.exec(content);
+function parseLockToken(content2) {
+  const match = /^([1-9]\d*) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) (\S+) ([\s\S]*)$/.exec(content2);
   if (!match) return void 0;
   const pid = Number(match[1]);
   if (!Number.isSafeInteger(pid)) return void 0;
@@ -12252,12 +12546,12 @@ async function judgeStaleLock(file) {
     return void 0;
   }
   try {
-    const [held, content] = await Promise.all([handle.stat(), handle.readFile("utf8")]);
-    const parsed = parseLockToken(content);
+    const [held, content2] = await Promise.all([handle.stat(), handle.readFile("utf8")]);
+    const parsed = parseLockToken(content2);
     if (parsed) {
-      return parsed.hostname === os2.hostname() && !pidAlive(parsed.pid) ? { content, ino: held.ino } : void 0;
+      return parsed.hostname === os2.hostname() && !pidAlive(parsed.pid) ? { content: content2, ino: held.ino } : void 0;
     }
-    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? { content, ino: held.ino } : void 0;
+    return Date.now() - held.mtimeMs > LICENSE_LOCK_STALE_MS ? { content: content2, ino: held.ino } : void 0;
   } finally {
     await handle.close();
   }
@@ -12770,6 +13064,12 @@ function findingJson(finding2) {
   return {
     status: finding2.status,
     assessmentReason: finding2.assessmentReason,
+    matchedBy: finding2.matchedBy,
+    previousFingerprint: finding2.previousFingerprint,
+    previousSelector: finding2.previousSelector,
+    selectorChanges: finding2.selectorChanges,
+    nodeCounts: finding2.nodeCounts,
+    identityAmbiguous: finding2.identityAmbiguous,
     guidance: findingGuidance(finding2),
     fingerprint: finding2.fingerprint,
     ruleId: finding2.ruleId,
@@ -12962,7 +13262,7 @@ ${debugDetail(error)}`);
     }
     manualChecks = manual.checks;
   }
-  const diff = compareScans(current.results, baselineResults);
+  const diff = compareScans(current.results, baselineResults, { match: options.match });
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === "INCOMPLETE" ? "Missing, failed or materially incomparable scan coverage prevents a regression PASS." : verdictReason(diff.newFindings, options.threshold);
   const projectName = inferProjectName(current.results);
@@ -13033,8 +13333,8 @@ ${debugDetail(error)}`);
     try {
       const dir = resolveInput(cwd, options.outDir);
       await mkdir12(dir, { recursive: true });
-      for (const [name, content] of files) {
-        await writeFile11(path24.join(dir, name), content, "utf8");
+      for (const [name, content2] of files) {
+        await writeFile11(path24.join(dir, name), content2, "utf8");
       }
     } catch (error) {
       stderr(`${writeFailure(options.outDir, error)}

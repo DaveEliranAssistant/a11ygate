@@ -1,3 +1,4 @@
+import { DEFAULT_MATCH_MODE } from '@/lib/identity';
 import { parseInteractionConfig } from '@/lib/scan/interactions';
 import { resolveModelFixConfig } from '@/lib/modelfix/config';
 import { readFileSync } from 'node:fs';
@@ -41,6 +42,7 @@ export const CONFIG_WIRING: Record<string, Wiring> = {
   engines: { flag: '--engines', commands: ['scan', 'doctor'], default: ['axe'] },
   modelFixes: { flag: '--model-fixes', commands: ['doctor'], default: false, env: ['A11Y_MODEL_FIXES'], reason: 'Repository consent is mandatory; scan/ci do not generate model fixes. The Action uses this switch for suggestions.' },
   baseline: { flag: '--baseline', aliases: ['-b'], commands: reports, default: null, env: ['A11Y_BASELINE'] },
+  match: { flag: '--match', commands: ['ci'], default: DEFAULT_MATCH_MODE },
   formats: { flag: '--format', commands: reports, default: [] },
   outDir: { flag: '--out-dir', commands: reports, default: null },
   delayMs: { flag: '--delay-ms', commands: scan, default: 1000 },

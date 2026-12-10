@@ -1,4 +1,5 @@
 import { isImpact, type Impact } from '@/lib/types';
+import { DEFAULT_MATCH_MODE, isMatchMode, type MatchMode } from '@/lib/identity';
 import { mergeFormats, parseFormatList, type ReportFormat } from '@/lib/report-formats';
 
 export type CliOptions = {
@@ -13,11 +14,12 @@ export type CliOptions = {
   manualEvidence?: string;
   formats: ReportFormat[];
   outDir?: string;
+  match: MatchMode;
 };
 
 export type ParsedArgs = { ok: true; options: CliOptions } | { ok: false; error: string };
 
-const VALUE_FLAGS: Record<string, 'current' | 'baseline' | 'threshold' | 'markdown' | 'json' | 'updateBaseline' | 'manualEvidence' | 'format' | 'outDir'> = {
+const VALUE_FLAGS: Record<string, 'current' | 'baseline' | 'threshold' | 'markdown' | 'json' | 'updateBaseline' | 'manualEvidence' | 'format' | 'outDir' | 'match'> = {
   '--current': 'current',
   '-c': 'current',
   '--baseline': 'baseline',
@@ -32,6 +34,7 @@ const VALUE_FLAGS: Record<string, 'current' | 'baseline' | 'threshold' | 'markdo
   '--manual-evidence': 'manualEvidence',
   '--format': 'format',
   '--out-dir': 'outDir',
+  '--match': 'match',
 };
 
 function flagName(token: string): { name: string; inline?: string } {
@@ -51,6 +54,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         baseline: [],
         threshold: 'serious',
         formats: [],
+        match: DEFAULT_MATCH_MODE,
       },
     };
   }
@@ -64,6 +68,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let manualEvidence: string | undefined;
   let formats: ReportFormat[] = [];
   let outDir: string | undefined;
+  let match: MatchMode = DEFAULT_MATCH_MODE;
   let help = false;
   let version = false;
   let thresholdText: string | undefined;
@@ -107,6 +112,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     else if (field === 'updateBaseline') updateBaseline = value;
     else if (field === 'manualEvidence') manualEvidence = value;
     else if (field === 'outDir') outDir = value;
+    else if (field === 'match') {
+      if (!isMatchMode(value)) return { ok: false, error: `Unknown match mode "${value}". Use identity or fingerprint.` };
+      match = value;
+    }
     else {
       const parsed = parseFormatList(value);
       if (!parsed.ok) return { ok: false, error: parsed.error };
@@ -126,6 +135,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 
   return {
     ok: true,
-    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir },
+    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir, match },
   };
 }

@@ -32,9 +32,9 @@ describe('coverage-aware regression evidence', () => {
   const d=compareScans([page(),page(undefined,{violations:[]})],[page()]);
   expect(d.coverage?.issues.some(x=>x.code==='duplicate-page')).toBe(true);
  });
- it('does not call selector relocation a confirmed fix',()=>{
+ it('does not call selector relocation a confirmed fix in fingerprint mode',()=>{
   const next=page();next.violations[0].nodes[0].target=['.new-price'];
-  const d=compareScans([next],[page()]);expect(d.newFindings).toHaveLength(1);expect(d.fixedFindings).toHaveLength(0);
+  const d=compareScans([next],[page()],{match:'fingerprint'});expect(d.newFindings).toHaveLength(1);expect(d.fixedFindings).toHaveLength(0);
   expect(d.unassessed?.[0].assessmentReason).toMatch(/selector/i);
  });
  it('keeps normalized selector matches still open and preserves their current element',()=>{

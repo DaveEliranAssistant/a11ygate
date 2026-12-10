@@ -88,3 +88,9 @@ export function pagePath(url: string): string {
 export function fingerprint(ruleId: string, selector: string, url: string): string {
   return `${ruleId}|${normaliseSelector(selector)}|${pagePath(url)}`;
 }
+
+/** Origins may differ between local CI servers. Query/hash state is NOT discarded. */
+export function scanPageKey(url: string): string {
+  try { const u = new URL(url); return pagePath(url) + u.search + u.hash; }
+  catch { return url.trim(); }
+}

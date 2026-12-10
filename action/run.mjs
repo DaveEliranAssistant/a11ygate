@@ -241,6 +241,8 @@ function runCli(markdownPath, jsonPath) {
   for (const file of splitPaths(process.env.A11Y_BASELINE)) args.push('--baseline', file);
   // Explicit Action inputs are flags; empty inputs fall through to env/YAML/defaults.
   if ((process.env.A11Y_THRESHOLD || '').trim()) args.push('--threshold', process.env.A11Y_THRESHOLD.trim());
+  const match = (process.env.A11Y_MATCH || '').trim();
+  if (match) args.push('--match', match);
   args.push('--markdown', markdownPath, '--json', jsonPath);
   const update = (process.env.A11Y_UPDATE_BASELINE || '').trim();
   if (update) args.push('--update-baseline', update);

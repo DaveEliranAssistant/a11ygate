@@ -86,6 +86,7 @@ check, use `a11ygate doctor`; add `--strict` to exit 1 on failed checks.
 | `current` | required | Axe JSON paths, one per line. |
 | `baseline` | empty | Baseline JSON paths, one per line. |
 | `threshold` | `serious` | `minor`, `moderate`, `serious`, or `critical`. |
+| `match` | CLI default (`identity`) | Saved axe JSON comparison mode, `identity` or `fingerprint`. An empty input allows environment and YAML settings to apply. |
 | `markdown` | temp file | Where to write the Markdown summary. |
 | `json` | temp file | Where to write the JSON result. |
 | `update-baseline` | empty | Path to overwrite with the current results. |

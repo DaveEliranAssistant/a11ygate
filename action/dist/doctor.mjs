@@ -520,6 +520,9 @@ function adaptersForEnv(env = {}) {
   return listed.includes("stub") ? [...BUILTIN_ADAPTERS, stubAdapter("stub")] : BUILTIN_ADAPTERS;
 }
 
+// lib/identity.ts
+var DEFAULT_MATCH_MODE = "identity";
+
 // lib/scan/interactions.ts
 function parseInteractionConfig(value) {
   if (Array.isArray(value)) return parseInteractionStates(value);
@@ -765,6 +768,12 @@ var a11ygate_schema_default = {
       type: "string",
       minLength: 1,
       "x-cli": ["--baseline", "-b"]
+    },
+    match: {
+      description: "ci baseline comparison: identity also pairs nodes whose selector changed by element identity from the axe HTML, ancestry or XPath; fingerprint reproduces 0.2.0 fingerprint-only matching.",
+      type: "string",
+      enum: ["identity", "fingerprint"],
+      "x-cli": ["--match"]
     },
     formats: {
       description: "Extra report formats written to outDir.",
@@ -1352,6 +1361,7 @@ var CONFIG_WIRING = {
   engines: { flag: "--engines", commands: ["scan", "doctor"], default: ["axe"] },
   modelFixes: { flag: "--model-fixes", commands: ["doctor"], default: false, env: ["A11Y_MODEL_FIXES"], reason: "Repository consent is mandatory; scan/ci do not generate model fixes. The Action uses this switch for suggestions." },
   baseline: { flag: "--baseline", aliases: ["-b"], commands: reports, default: null, env: ["A11Y_BASELINE"] },
+  match: { flag: "--match", commands: ["ci"], default: DEFAULT_MATCH_MODE },
   formats: { flag: "--format", commands: reports, default: [] },
   outDir: { flag: "--out-dir", commands: reports, default: null },
   delayMs: { flag: "--delay-ms", commands: scan, default: 1e3 },
