@@ -8,7 +8,7 @@
  */
 
 export type MatchMode = 'identity' | 'fingerprint';
-export const DEFAULT_MATCH_MODE: MatchMode = 'identity';
+export const DEFAULT_MATCH_MODE: MatchMode = 'fingerprint';
 
 export function isMatchMode(value: unknown): value is MatchMode {
   return value === 'identity' || value === 'fingerprint';
@@ -49,6 +49,10 @@ function decodeEntities(text: string): string {
 const OPEN_TAG = /^\s*<([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/;
 const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
+// Consume quoted values as a unit so a `>` inside one cannot end the tag.
+// A snippet may end mid-tag or mid-attribute.
+const MARKUP = /<!--[\s\S]*?(?:-->|$)|<\/?[a-z][\w:-]*(?=[\s/>]|$)(?:[^"'<>]|"[^"]*"|'[^']*')*(?:>|"[^"]*$|'[^']*$|$)/gi;
+
 function flatten(value: unknown): string | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   const parts: string[] = [];
@@ -78,7 +82,7 @@ export function nodeIdentity(node: { html?: unknown; ancestry?: unknown; xpath?:
   }
   attrs.sort(([a], [b]) => a.localeCompare(b));
   const rest = node.html.slice(open[0].length);
-  const text = decodeEntities(rest.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]*>?/g, ' '))
+  const text = decodeEntities(rest.replace(MARKUP, ' '))
     .replace(/\s+/g, ' ')
     .trim();
   const identity: NodeIdentity = { tag, attrKey: attrs.length ? JSON.stringify(attrs) : '', text };
@@ -97,6 +101,7 @@ function isInformative(identity: NodeIdentity | null): identity is NodeIdentity 
 export type MatchableNode = {
   fingerprint: string;
   ruleId: string;
+  selector: string;
   /** Page scope; nodes are never matched across pages. */
   pageKey: string;
   identity: NodeIdentity | null;
@@ -106,7 +111,7 @@ export type NodeMatchResult = {
   /** current index -> baseline index */
   currentToBaseline: Map<number, number>;
   baselineToCurrent: Map<number, number>;
-  /** Current nodes with unresolved identity before the fingerprint fallback. */
+  /** Current nodes whose pairing or unmatched identity needs review. */
   ambiguousCurrent: Set<number>;
 };
 
@@ -115,6 +120,7 @@ type Level = {
   /** all: pair k-th to k-th up to min count; equal: only when counts are equal; unique: only when both counts are 1. */
   pairing: 'all' | 'equal' | 'unique';
   fingerprintFallback?: boolean;
+  structural?: boolean;
 };
 
 function content(identity: NodeIdentity): string {
@@ -125,7 +131,7 @@ const LEVELS: Level[] = [
   // L0: same fingerprint and complete identity. Leave unequal groups for later passes.
   { key: (n) => (n.identity ? JSON.stringify([n.fingerprint, n.identity.tag, n.identity.attrKey, n.identity.text, n.identity.path]) : null), pairing: 'equal' },
   // L1: same structural path + tag + attribute key (both sides recorded ancestry/xpath).
-  { key: (n) => (n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null), pairing: 'equal' },
+  { key: (n) => (n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null), pairing: 'equal', structural: true },
   // L2: same content identity, k-th to k-th when counts are equal.
   { key: (n) => (isInformative(n.identity) ? content(n.identity) : null), pairing: 'equal' },
   // L3: same content identity, unique on both sides.
@@ -202,6 +208,15 @@ export function matchNodes(baseline: readonly MatchableNode[], current: readonly
         if (level.pairing === 'unique' && (bs.length !== 1 || cs.length !== 1)) continue;
         const count = Math.min(bs.length, cs.length);
         for (let k = 0; k < count; k += 1) {
+          const before = baseline[bs[k]];
+          const after = current[cs[k]];
+          const conflicts = before.identity !== null && after.identity !== null
+            && content(before.identity) !== content(after.identity);
+          const reusedPath = before.identity?.path && before.identity.path === after.identity?.path
+            && before.selector !== after.selector;
+          if (bs.length > 1 || cs.length > 1 || level.structural || reusedPath || (level.fingerprintFallback && conflicts)) {
+            result.ambiguousCurrent.add(cs[k]);
+          }
           result.baselineToCurrent.set(bs[k], cs[k]);
           result.currentToBaseline.set(cs[k], bs[k]);
         }

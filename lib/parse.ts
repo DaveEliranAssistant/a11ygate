@@ -1,4 +1,4 @@
-import { fingerprint, pagePath, scanPageKey } from '@/lib/fingerprint';
+import { fingerprint, pagePath, scanPageKey, scopedFingerprint } from '@/lib/fingerprint';
 import { nodeIdentity } from '@/lib/identity';
 import { impactRank } from '@/lib/gate';
 import { axeJsonByteLength, axeJsonTooLargeMessage, MAX_AXE_JSON_BYTES } from '@/lib/limits';
@@ -280,12 +280,13 @@ export function parseAxeDocuments(documents: readonly { name: string; text: stri
   return { ok: true, results, synthetic };
 }
 
-export function findingsFromResults(results: readonly AxeResults[]): Finding[] {
+export function findingsFromResults(results: readonly AxeResults[], { scoped = false } = {}): Finding[] {
   const byFingerprint = new Map<string, Finding>();
   for (const finding of collectFindings(results, (_node, finding) => finding)) {
-    const existing = byFingerprint.get(finding.fingerprint);
+    const key = scoped ? scopedFingerprint(finding) : finding.fingerprint;
+    const existing = byFingerprint.get(key);
     if (!existing || impactRank(finding.impact) > impactRank(existing.impact)) {
-      byFingerprint.set(finding.fingerprint, finding);
+      byFingerprint.set(key, finding);
     }
   }
 

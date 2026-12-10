@@ -94,3 +94,9 @@ export function scanPageKey(url: string): string {
   try { const u = new URL(url); return pagePath(url) + u.search + u.hash; }
   catch { return url.trim(); }
 }
+
+/** Key used by gate comparisons to distinguish states of the same page. */
+export function scopedFingerprint(finding: { fingerprint: string; path: string; url: string }): string {
+  const scope = scanPageKey(finding.url);
+  return scope === finding.path ? finding.fingerprint : finding.fingerprint + '|scope:' + scope;
+}

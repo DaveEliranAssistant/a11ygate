@@ -1,7 +1,7 @@
 import { diffScans, type DiffOptions } from '@/lib/diff';
 import { DEFAULT_MATCH_MODE } from '@/lib/identity';
 import { findingNodesFromResults, findingsFromResults } from '@/lib/parse';
-import { scanPageKey } from '@/lib/fingerprint';
+import { scanPageKey, scopedFingerprint } from '@/lib/fingerprint';
 import type { AxeResults, CoverageComparison, DiffedFinding, DiffResult, Finding, FindingNode } from '@/lib/types';
 
 export { scanPageKey } from '@/lib/fingerprint';
@@ -20,11 +20,11 @@ function group(results: readonly AxeResults[]): Map<string,AxeResults[]> {
   return out;
 }
 function scopedFindings(results: readonly AxeResults[]): Finding[] {
-  return results.flatMap(r=>findingsFromResults([r]).map(f=>({...f,fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint+'|scope:'+scanPageKey(r.url)})));
+  return results.flatMap(r=>findingsFromResults([r]).map(f=>({...f,fingerprint: scopedFingerprint(f)})));
 }
 /** Identity mode: one finding per axe node, with the same page scoping as scopedFindings(). */
 function scopedNodes(results: readonly AxeResults[]): FindingNode[] {
-  return findingNodesFromResults(results).map(f=>({...f,fingerprint: f.pageKey === f.path ? f.fingerprint : f.fingerprint+'|scope:'+f.pageKey}));
+  return findingNodesFromResults(results).map(f=>({...f,fingerprint: scopedFingerprint(f)}));
 }
 /** Compose the existing finding diff with observed page/configuration evidence. */
 export function compareScans(current: readonly AxeResults[], baseline: readonly AxeResults[] | null, options: DiffOptions = {}): DiffResult {
@@ -65,7 +65,16 @@ export function compareScans(current: readonly AxeResults[], baseline: readonly 
     const relocated=d.newFindings.some(n=>scanPageKey(n.url)===key && n.ruleId===f.ruleId);
     const incomplete=next.get(key)?.some(r=>r.incomplete?.some(v=>v.id===f.ruleId));
     const reason=blocked.has(key)?'Scan coverage is missing, failed or materially incomparable.':relocated?'A selector changed or another occurrence was found; resolution is unverified.':incomplete?'axe reported this rule as incomplete; manual review is needed.':null;
-    if(reason){unassessed.push({...f,status:'unassessed',assessmentReason:reason});return false;}
+    if (reason) {
+      const { nodeCounts, ...finding } = f;
+      const occurrences = nodeCounts?.fixed ?? 1;
+      if (d.occurrenceCounts) {
+        d.occurrenceCounts.fixed -= occurrences;
+        d.occurrenceCounts.unassessed += occurrences;
+      }
+      unassessed.push({ ...finding, status: 'unassessed', assessmentReason: reason });
+      return false;
+    }
     return true;
   });
   coverage.unassessedFindings=unassessed.length;

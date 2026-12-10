@@ -521,7 +521,7 @@ function adaptersForEnv(env = {}) {
 }
 
 // lib/identity.ts
-var DEFAULT_MATCH_MODE = "identity";
+var DEFAULT_MATCH_MODE = "fingerprint";
 
 // lib/scan/interactions.ts
 function parseInteractionConfig(value) {
@@ -770,9 +770,10 @@ var a11ygate_schema_default = {
       "x-cli": ["--baseline", "-b"]
     },
     match: {
-      description: "ci baseline comparison: identity also pairs nodes whose selector changed by element identity from the axe HTML, ancestry or XPath; fingerprint reproduces 0.2.0 fingerprint-only matching.",
+      description: "Saved axe JSON baseline comparison. Fingerprint is the default. Identity opts in to node-level matching using axe HTML and recorded ancestry or XPath.",
       type: "string",
       enum: ["identity", "fingerprint"],
+      default: "fingerprint",
       "x-cli": ["--match"]
     },
     formats: {

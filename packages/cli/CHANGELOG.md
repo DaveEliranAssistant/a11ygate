@@ -8,7 +8,7 @@ Automated testing only. Not a WCAG audit, certification or legal advice.
 
 ## [Unreleased]
 
-- **A11Y-IDM** adds node-level matching for saved axe JSON comparisons. Selector changes can remain still open, and partial fixes are reported when nodes share a fingerprint. Use `--match fingerprint` for the previous comparison behavior.
+- **A11Y-IDM** adds opt-in node-level matching for saved axe JSON comparisons with `--match identity`. This mode reports selector changes, ambiguous matches and occurrence totals, including partial fixes under a shared fingerprint. Fingerprint matching remains the default.
 
 - **A11Y-R99:** Paid-tier license enforcement is now on (`"enforcementEnabled": true` in `config/pricing-tiers.json`, owner approval 2026-12-08). `report pdf` and `evidence pack` need a Full report or Pro license key from Gumroad; `ci --projects` and `trend` need a Pro license key. All other commands and the web checker stay free. No version change.
 

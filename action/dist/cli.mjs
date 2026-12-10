@@ -101,6 +101,10 @@ function scanPageKey(url) {
     return url.trim();
   }
 }
+function scopedFingerprint(finding2) {
+  const scope = scanPageKey(finding2.url);
+  return scope === finding2.path ? finding2.fingerprint : finding2.fingerprint + "|scope:" + scope;
+}
 
 // lib/gate.ts
 var RANK = {
@@ -222,7 +226,7 @@ import path24 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // lib/identity.ts
-var DEFAULT_MATCH_MODE = "identity";
+var DEFAULT_MATCH_MODE = "fingerprint";
 function isMatchMode(value) {
   return value === "identity" || value === "fingerprint";
 }
@@ -243,6 +247,7 @@ function decodeEntities(text) {
 }
 var OPEN_TAG = /^\s*<([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/;
 var ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+var MARKUP = /<!--[\s\S]*?(?:-->|$)|<\/?[a-z][\w:-]*(?=[\s/>]|$)(?:[^"'<>]|"[^"]*"|'[^']*')*(?:>|"[^"]*$|'[^']*$|$)/gi;
 function flatten(value) {
   if (!Array.isArray(value) || value.length === 0) return void 0;
   const parts = [];
@@ -267,7 +272,7 @@ function nodeIdentity(node) {
   }
   attrs.sort(([a], [b]) => a.localeCompare(b));
   const rest = node.html.slice(open2[0].length);
-  const text = decodeEntities(rest.replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>?/g, " ")).replace(/\s+/g, " ").trim();
+  const text = decodeEntities(rest.replace(MARKUP, " ")).replace(/\s+/g, " ").trim();
   const identity = { tag, attrKey: attrs.length ? JSON.stringify(attrs) : "", text };
   const ancestry = flatten(node.ancestry);
   const xpath = ancestry ? void 0 : flatten(node.xpath);
@@ -285,7 +290,7 @@ var LEVELS = [
   // L0: same fingerprint and complete identity. Leave unequal groups for later passes.
   { key: (n) => n.identity ? JSON.stringify([n.fingerprint, n.identity.tag, n.identity.attrKey, n.identity.text, n.identity.path]) : null, pairing: "equal" },
   // L1: same structural path + tag + attribute key (both sides recorded ancestry/xpath).
-  { key: (n) => n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null, pairing: "equal" },
+  { key: (n) => n.identity?.path ? JSON.stringify([n.identity.path, n.identity.tag, n.identity.attrKey]) : null, pairing: "equal", structural: true },
   // L2: same content identity, k-th to k-th when counts are equal.
   { key: (n) => isInformative(n.identity) ? content(n.identity) : null, pairing: "equal" },
   // L3: same content identity, unique on both sides.
@@ -354,6 +359,13 @@ function matchNodes(baseline, current) {
         if (level.pairing === "unique" && (bs.length !== 1 || cs.length !== 1)) continue;
         const count = Math.min(bs.length, cs.length);
         for (let k = 0; k < count; k += 1) {
+          const before = baseline[bs[k]];
+          const after = current[cs[k]];
+          const conflicts = before.identity !== null && after.identity !== null && content(before.identity) !== content(after.identity);
+          const reusedPath = before.identity?.path && before.identity.path === after.identity?.path && before.selector !== after.selector;
+          if (bs.length > 1 || cs.length > 1 || level.structural || reusedPath || level.fingerprintFallback && conflicts) {
+            result.ambiguousCurrent.add(cs[k]);
+          }
           result.baselineToCurrent.set(bs[k], cs[k]);
           result.currentToBaseline.set(cs[k], bs[k]);
         }
@@ -1089,12 +1101,13 @@ function parseAxeDocuments(documents) {
   }
   return { ok: true, results, synthetic };
 }
-function findingsFromResults(results) {
+function findingsFromResults(results, { scoped = false } = {}) {
   const byFingerprint = /* @__PURE__ */ new Map();
   for (const finding2 of collectFindings(results, (_node, finding3) => finding3)) {
-    const existing = byFingerprint.get(finding2.fingerprint);
+    const key = scoped ? scopedFingerprint(finding2) : finding2.fingerprint;
+    const existing = byFingerprint.get(key);
     if (!existing || impactRank(finding2.impact) > impactRank(existing.impact)) {
-      byFingerprint.set(finding2.fingerprint, finding2);
+      byFingerprint.set(key, finding2);
     }
   }
   return [...byFingerprint.values()].sort(
@@ -1302,7 +1315,7 @@ function matchLine(finding2) {
     (change) => `still open (selector changed: \`${selector(change.previousSelector)}\` -> \`${selector(change.selector)}\`)`
   );
   const counts = finding2.nodeCounts;
-  if (counts?.fixed !== void 0) notes.push(`${counts.fixed} of ${counts.baseline} nodes fixed`);
+  if (finding2.status === "fixed" && counts?.fixed !== void 0) notes.push(`${counts.fixed} of ${counts.baseline} nodes fixed`);
   return notes.map((note) => "\n  - " + note).join("");
 }
 function section(title, findings) {
@@ -1310,6 +1323,7 @@ function section(title, findings) {
   return [`## ${title}`, "", ...findings.map(findingLine), ""];
 }
 function prSummaryMarkdown(input) {
+  const { occurrenceCounts } = input.diff;
   const lines = [
     `# A11yGate \u2014 ${cell(input.projectName)}`,
     ...input.synthetic ? ["SYNTHETIC evidence \u2014 not a real audit or customer assessment."] : [],
@@ -1318,17 +1332,26 @@ function prSummaryMarkdown(input) {
     "",
     input.reason,
     "",
-    "| Status | Count |",
-    "| --- | --- |",
-    `| New | ${input.diff.newFindings.length} |`,
-    `| Fixed | ${input.diff.fixedFindings.length} |`,
-    `| Still open | ${input.diff.stillOpen.length} |`,
+    ...occurrenceCounts ? [
+      "| Status | Nodes | Grouped findings |",
+      "| --- | --- | --- |",
+      `| New | ${occurrenceCounts.new} | ${input.diff.newFindings.length} |`,
+      `| Fixed | ${occurrenceCounts.fixed} | ${input.diff.fixedFindings.length} |`,
+      `| Still open | ${occurrenceCounts.stillOpen} | ${input.diff.stillOpen.length} |`,
+      `| Unassessed | ${occurrenceCounts.unassessed} | ${input.diff.unassessed?.length ?? 0} |`
+    ] : [
+      "| Status | Count |",
+      "| --- | --- |",
+      `| New | ${input.diff.newFindings.length} |`,
+      `| Fixed | ${input.diff.fixedFindings.length} |`,
+      `| Still open | ${input.diff.stillOpen.length} |`
+    ],
     "",
     `Generated: ${input.generatedAt}`,
     "",
     "## Scan coverage and existing debt",
     "",
-    `Coverage: ${input.diff.coverage?.status ?? "unverified"}. Existing debt: ${input.diff.stillOpen.length}; previously reported findings now unassessed: ${input.diff.unassessed?.length ?? 0}. PASS means no detected new threshold violation, not an accessible or certified service.`,
+    `Coverage: ${input.diff.coverage?.status ?? "unverified"}. Existing debt: ${occurrenceCounts ? `${occurrenceCounts.stillOpen} nodes` : input.diff.stillOpen.length}; previously reported findings now unassessed: ${occurrenceCounts ? `${occurrenceCounts.unassessed} nodes` : input.diff.unassessed?.length ?? 0}. PASS means no detected new threshold violation, not an accessible or certified service.`,
     ...(input.diff.coverage?.issues ?? []).map((i) => `- ${i.code === "missing-page" ? "Missing page" : cell(i.code)}: ${cell(i.page)} \u2014 ${cell(i.detail)}`),
     "",
     "### Unassessed scope",
@@ -2253,16 +2276,17 @@ function formatReportFromGate(input) {
   const pages = [...new Set(input.currentResults.map((result) => result.url))];
   const gateFindings = /* @__PURE__ */ new Map();
   for (const finding2 of input.findings) {
+    if (finding2.status !== "new" && finding2.status !== "still-open") continue;
     const previous = gateFindings.get(finding2.fingerprint);
     if (previous?.status !== "new") gateFindings.set(finding2.fingerprint, finding2);
   }
   const resultsByUrl = new Map(input.currentResults.map((result) => [result.url, result]));
-  const findings = findingsFromResults(input.currentResults).map((finding2, index) => {
-    const gateFinding = gateFindings.get(finding2.fingerprint);
+  const findings = findingsFromResults(input.currentResults, { scoped: true }).map((finding2, index) => {
+    const gateFinding = gateFindings.get(scopedFingerprint(finding2));
     const representative2 = gateFinding?.status === "new" && gateFinding.nodeCounts ? gateFinding : finding2;
-    const scanFinding = toScanFinding(finding2, resultsByUrl.get(finding2.url));
+    const scanFinding = toScanFinding(representative2, resultsByUrl.get(representative2.url));
     return {
-      ...formatFindingFromDiffed({ ...representative2, status: gateFinding?.status ?? "new" }),
+      ...formatFindingFromDiffed({ ...representative2, fingerprint: finding2.fingerprint, status: gateFinding?.status ?? "new" }),
       baselineIdentity: baselineFingerprint(scanFinding, index)
     };
   });
@@ -2435,7 +2459,7 @@ Options:
                                Exit 1 only when a new finding is at or above this impact.
   -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
-      --match <mode>           Baseline comparison: identity or fingerprint (default: ${DEFAULT_MATCH_MODE}).
+      --match <mode>           Baseline comparison (default: ${DEFAULT_MATCH_MODE}). Use identity for node-level matching.
                                identity keeps a finding still-open when its selector changed but the
                                element (axe html/ancestry) is the same; fingerprint reproduces 0.2.0.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
@@ -2992,9 +3016,10 @@ var a11ygate_schema_default = {
       "x-cli": ["--baseline", "-b"]
     },
     match: {
-      description: "ci baseline comparison: identity also pairs nodes whose selector changed by element identity from the axe HTML, ancestry or XPath; fingerprint reproduces 0.2.0 fingerprint-only matching.",
+      description: "Saved axe JSON baseline comparison. Fingerprint is the default. Identity opts in to node-level matching using axe HTML and recorded ancestry or XPath.",
       type: "string",
       enum: ["identity", "fingerprint"],
+      default: "fingerprint",
       "x-cli": ["--match"]
     },
     formats: {
@@ -11437,7 +11462,7 @@ function indexByFingerprint(findings) {
 }
 function diffScans(current, baseline, options = {}) {
   const mode = options.match ?? DEFAULT_MATCH_MODE;
-  if (mode === "identity" && (current.some(isFindingNode) || baseline?.some(isFindingNode))) {
+  if (mode === "identity") {
     return diffNodes(current.map(asNode), baseline === null ? null : baseline.map(asNode));
   }
   const base = indexByFingerprint(baseline ?? []);
@@ -11536,7 +11561,7 @@ function diffNodes(current, baseline) {
       if (group2.length > 1) finding2.nodeCounts = { baseline: retained.length, current: retained.length };
       if (retained.some(({ index }) => match.ambiguousCurrent.has(index))) {
         finding2.identityAmbiguous = true;
-        finding2.assessmentReason = "Ambiguous element identity. An occurrence was paired by fingerprint and needs review.";
+        finding2.assessmentReason = "Ambiguous element identity. A paired occurrence needs review.";
       }
       stillOpen.push(finding2);
     }
@@ -11551,7 +11576,15 @@ function diffNodes(current, baseline) {
     }
     fixedFindings.push(finding2);
   }
-  return assemble(newFindings, fixedFindings, stillOpen);
+  return {
+    ...assemble(newFindings, fixedFindings, stillOpen),
+    occurrenceCounts: {
+      new: current.length - match.currentToBaseline.size,
+      fixed: base.length - match.baselineToCurrent.size,
+      stillOpen: match.currentToBaseline.size,
+      unassessed: 0
+    }
+  };
 }
 
 // lib/compare.ts
@@ -11572,10 +11605,10 @@ function group(results) {
   return out;
 }
 function scopedFindings(results) {
-  return results.flatMap((r) => findingsFromResults([r]).map((f) => ({ ...f, fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint + "|scope:" + scanPageKey(r.url) })));
+  return results.flatMap((r) => findingsFromResults([r]).map((f) => ({ ...f, fingerprint: scopedFingerprint(f) })));
 }
 function scopedNodes(results) {
-  return findingNodesFromResults(results).map((f) => ({ ...f, fingerprint: f.pageKey === f.path ? f.fingerprint : f.fingerprint + "|scope:" + f.pageKey }));
+  return findingNodesFromResults(results).map((f) => ({ ...f, fingerprint: scopedFingerprint(f) }));
 }
 function compareScans(current, baseline, options = {}) {
   const mode = options.match ?? DEFAULT_MATCH_MODE;
@@ -11615,7 +11648,13 @@ function compareScans(current, baseline, options = {}) {
     const incomplete = next.get(key)?.some((r) => r.incomplete?.some((v) => v.id === f.ruleId));
     const reason = blocked.has(key) ? "Scan coverage is missing, failed or materially incomparable." : relocated ? "A selector changed or another occurrence was found; resolution is unverified." : incomplete ? "axe reported this rule as incomplete; manual review is needed." : null;
     if (reason) {
-      unassessed.push({ ...f, status: "unassessed", assessmentReason: reason });
+      const { nodeCounts, ...finding2 } = f;
+      const occurrences = nodeCounts?.fixed ?? 1;
+      if (d.occurrenceCounts) {
+        d.occurrenceCounts.fixed -= occurrences;
+        d.occurrenceCounts.unassessed += occurrences;
+      }
+      unassessed.push({ ...finding2, status: "unassessed", assessmentReason: reason });
       return false;
     }
     return true;
@@ -13102,10 +13141,18 @@ function reportJson(input) {
       sharedComponentGroups: groupSharedComponents([...input.diff.newFindings, ...input.diff.stillOpen].map((f) => ({ ...f, pageUrl: f.url }))),
       manualChecks: input.manualChecks,
       manualEvidenceNotice: "Self-reported human evidence, not identity-verified or automatically assessed; never improves the automated gate. Unrecorded scopes remain unassessed.",
-      counts: {
+      counts: input.diff.occurrenceCounts ?? {
         new: input.diff.newFindings.length,
         fixed: input.diff.fixedFindings.length,
         stillOpen: input.diff.stillOpen.length
+      },
+      ...input.diff.occurrenceCounts && {
+        groupedCounts: {
+          new: input.diff.newFindings.length,
+          fixed: input.diff.fixedFindings.length,
+          stillOpen: input.diff.stillOpen.length,
+          unassessed: input.diff.unassessed?.length ?? 0
+        }
       },
       findings: {
         new: input.diff.newFindings.map(findingJson),

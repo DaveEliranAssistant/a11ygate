@@ -52,7 +52,7 @@ entire list; repeatable flags still collect within the CLI source.
 | `exclude` | scan exclude globs | `A11YGATE_EXCLUDE` | [] |
 | `ignoreRobots` | scan robots opt-out | `A11YGATE_IGNORE_ROBOTS` | false |
 | `failOn` | scan `failOn`; ci/Action `threshold` | `A11YGATE_FAIL_ON` | serious |
-| `match` | saved axe JSON ci and Action | `A11YGATE_MATCH` | identity |
+| `match` | saved axe JSON ci and Action | `A11YGATE_MATCH` | fingerprint |
 | `ciTarget` | doctor CI starter check (set in YAML) | — | absent |
 | `engines` | scan engine selection; doctor peer checks | `A11YGATE_ENGINES` | [axe] |
 | `modelFixes` | doctor / Action model suggestions, subject to consent below | `A11YGATE_MODEL_FIXES` | false |

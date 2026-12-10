@@ -79,7 +79,7 @@ export type DiffedFinding = Finding & {
   selectorChanges?: { previousFingerprint: string; previousSelector: string; selector: string }[];
   /** Identity mode only, when a fingerprint covers several nodes (or only some of them were fixed). */
   nodeCounts?: { baseline: number; current: number; fixed?: number };
-  /** Shared element identity could not be paired confidently before fingerprint fallback. */
+  /** Element identity could not be resolved confidently. */
   identityAmbiguous?: boolean;
 };
 
@@ -90,6 +90,8 @@ export type DiffResult = {
   all: DiffedFinding[];
   unassessed?: DiffedFinding[];
   coverage?: CoverageComparison;
+  /** Identity mode only. Finding arrays remain grouped by fingerprint and status. */
+  occurrenceCounts?: { new: number; fixed: number; stillOpen: number; unassessed: number };
 };
 
 export type CoverageComparison = {

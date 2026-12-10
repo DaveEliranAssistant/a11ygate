@@ -217,16 +217,17 @@ npx @qe-atlas/a11ygate --current home.json --current cart.json --threshold criti
 
 ### Baseline matching
 
-The saved axe JSON gate uses `--match identity` by default. It compares nodes within the
-same page state and axe rule, reports selector changes on still-open findings, and
-shows partial fixes when multiple nodes share a fingerprint. Existing axe JSON
+The saved axe JSON gate defaults to `fingerprint`. Opt in with `--match identity` to compare nodes within the
+same page state and axe rule, see selector changes on still-open findings, and
+count partial fixes when multiple nodes share a fingerprint. Existing axe JSON
 baselines work as-is. Nodes without an HTML snippet fall back to fingerprint
 matching, and recorded ancestry or XPath supplies additional matching evidence.
 
-Identical replacements can resemble existing findings. Review selector-change
-notes and ambiguity warnings, or use `--match fingerprint` for 0.2.0 comparison
-behavior. The same option is available as `match` in `.a11ygate.yml` and as the
-Action's `match` input.
+Review ambiguity warnings for conflicting identity, indistinguishable groups and
+possible structural path reuse. A warning alone leaves the gate exit code unchanged.
+With identity matching, JSON `counts` reports nodes and `groupedCounts` reports
+rows. Markdown shows both totals. The same matching option is available as
+`match` in `.a11ygate.yml` and as the Action's `match` input.
 
 ### Pilot scope estimate
 

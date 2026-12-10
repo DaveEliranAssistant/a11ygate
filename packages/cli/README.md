@@ -45,7 +45,7 @@ The Demo Shop fixtures exit **1** with **2 new, 3 fixed, 5 still open**, and ver
 | --- | --- |
 | `-c, --current <file>` | Current axe JSON. Repeat for several files. |
 | `-b, --baseline <file>` | Baseline axe JSON. Repeatable. Omit to treat every current finding as new. |
-| `--match <mode>` | Saved axe JSON comparison. `identity` (default) pairs nodes and reports selector changes. `fingerprint` restores 0.2.0 comparison behavior. |
+| `--match <mode>` | Saved axe JSON comparison. `fingerprint` is the default. Opt in to `identity` for node totals, selector changes and ambiguity warnings. |
 | `-t, --threshold <impact>` | `minor`, `moderate`, `serious` (default), or `critical`. |
 | `-m, --markdown <file>` | Also write the Markdown summary to a file. It is always printed. |
 | `-j, --json <file>` | Write the JSON result. Use `-` to print JSON instead of Markdown. |

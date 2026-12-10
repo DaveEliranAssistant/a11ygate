@@ -18,7 +18,7 @@ inputs:
     required: false
     default: ''
   match:
-    description: Baseline matching mode. Omit to use configuration or the CLI default.
+    description: Baseline matching mode. Set identity to opt in, or omit to use configuration or the fingerprint default.
     required: false
     default: ''
   markdown:
@@ -63,14 +63,29 @@ outputs:
     description: PASS or FAIL.
     value: ${{ steps.gate.outputs.verdict }}
   new:
-    description: Count of new findings.
+    description: Count of new findings (nodes in identity mode).
     value: ${{ steps.gate.outputs.new }}
   fixed:
-    description: Count of fixed findings.
+    description: Count of fixed findings (nodes in identity mode).
     value: ${{ steps.gate.outputs.fixed }}
   still-open:
-    description: Count of still-open findings.
+    description: Count of still-open findings (nodes in identity mode).
     value: ${{ steps.gate.outputs.still-open }}
+  unassessed:
+    description: Count of unassessed nodes in identity mode.
+    value: ${{ steps.gate.outputs.unassessed }}
+  new-groups:
+    description: Count of grouped new findings in identity mode.
+    value: ${{ steps.gate.outputs.new-groups }}
+  fixed-groups:
+    description: Count of grouped fixed findings in identity mode.
+    value: ${{ steps.gate.outputs.fixed-groups }}
+  still-open-groups:
+    description: Count of grouped still-open findings in identity mode.
+    value: ${{ steps.gate.outputs.still-open-groups }}
+  unassessed-groups:
+    description: Count of grouped unassessed findings in identity mode.
+    value: ${{ steps.gate.outputs.unassessed-groups }}
   exit-code:
     description: CLI exit code. 0 pass, 1 new violations, 2 unreadable input.
     value: ${{ steps.gate.outputs.exit-code }}

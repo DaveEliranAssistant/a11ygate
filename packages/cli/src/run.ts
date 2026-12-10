@@ -157,11 +157,19 @@ function reportJson(input: {
       sharedComponentGroups: groupSharedComponents([...input.diff.newFindings, ...input.diff.stillOpen].map((f) => ({ ...f, pageUrl: f.url }))),
       manualChecks: input.manualChecks,
       manualEvidenceNotice: 'Self-reported human evidence, not identity-verified or automatically assessed; never improves the automated gate. Unrecorded scopes remain unassessed.',
-      counts: {
+      counts: input.diff.occurrenceCounts ?? {
         new: input.diff.newFindings.length,
         fixed: input.diff.fixedFindings.length,
         stillOpen: input.diff.stillOpen.length,
       },
+      ...(input.diff.occurrenceCounts && {
+        groupedCounts: {
+          new: input.diff.newFindings.length,
+          fixed: input.diff.fixedFindings.length,
+          stillOpen: input.diff.stillOpen.length,
+          unassessed: input.diff.unassessed?.length ?? 0,
+        },
+      }),
       findings: {
         new: input.diff.newFindings.map(findingJson),
         fixed: input.diff.fixedFindings.map(findingJson),

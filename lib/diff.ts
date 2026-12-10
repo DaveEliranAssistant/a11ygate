@@ -30,7 +30,7 @@ function indexByFingerprint(findings: readonly Finding[]): Map<string, Finding> 
  */
 export function diffScans(current: readonly Finding[], baseline: readonly Finding[] | null, options: DiffOptions = {}): DiffResult {
   const mode = options.match ?? DEFAULT_MATCH_MODE;
-  if (mode === 'identity' && (current.some(isFindingNode) || baseline?.some(isFindingNode))) {
+  if (mode === 'identity') {
     return diffNodes(current.map(asNode), baseline === null ? null : baseline.map(asNode));
   }
   const base = indexByFingerprint(baseline ?? []);
@@ -149,7 +149,7 @@ function diffNodes(current: readonly FindingNode[], baseline: readonly FindingNo
       if (group.length > 1) finding.nodeCounts = { baseline: retained.length, current: retained.length };
       if (retained.some(({ index }) => match.ambiguousCurrent.has(index))) {
         finding.identityAmbiguous = true;
-        finding.assessmentReason = 'Ambiguous element identity. An occurrence was paired by fingerprint and needs review.';
+        finding.assessmentReason = 'Ambiguous element identity. A paired occurrence needs review.';
       }
       stillOpen.push(finding);
     }
@@ -166,5 +166,13 @@ function diffNodes(current: readonly FindingNode[], baseline: readonly FindingNo
     fixedFindings.push(finding);
   }
 
-  return assemble(newFindings, fixedFindings, stillOpen);
+  return {
+    ...assemble(newFindings, fixedFindings, stillOpen),
+    occurrenceCounts: {
+      new: current.length - match.currentToBaseline.size,
+      fixed: base.length - match.baselineToCurrent.size,
+      stillOpen: match.currentToBaseline.size,
+      unassessed: 0,
+    },
+  };
 }

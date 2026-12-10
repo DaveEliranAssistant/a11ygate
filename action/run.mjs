@@ -277,6 +277,12 @@ function writeResultOutputs(jsonPath, exitCode) {
     setOutput('new', report.counts?.new ?? '');
     setOutput('fixed', report.counts?.fixed ?? '');
     setOutput('still-open', report.counts?.stillOpen ?? '');
+    if (report.groupedCounts) {
+      setOutput('unassessed', report.counts.unassessed);
+      for (const [key, count] of Object.entries(report.groupedCounts)) {
+        setOutput(`${key === 'stillOpen' ? 'still-open' : key}-groups`, count);
+      }
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'could not read the JSON result';
     process.stderr.write(`A11yGate could not read the JSON result: ${message}\n`);

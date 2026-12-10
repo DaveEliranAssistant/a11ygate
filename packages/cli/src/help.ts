@@ -40,7 +40,7 @@ Options:
                                Exit 1 only when a new finding is at or above this impact.
   -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
-      --match <mode>           Baseline comparison: identity or fingerprint (default: ${DEFAULT_MATCH_MODE}).
+      --match <mode>           Baseline comparison (default: ${DEFAULT_MATCH_MODE}). Use identity for node-level matching.
                                identity keeps a finding still-open when its selector changed but the
                                element (axe html/ancestry) is the same; fingerprint reproduces 0.2.0.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
