@@ -21,6 +21,11 @@ export const WEAK_TEXT_RULES: readonly string[] = [
 ];
 const RULES = new Set(WEAK_TEXT_RULES);
 
+/** At most this many rows are rendered in Markdown (the summary, the PR comment and CLI stdout). */
+export const WEAK_TEXT_MAX_ROWS = 25;
+/** At most this many warnings are kept in the JSON result; the rest are counted in `omitted`. */
+export const WEAK_TEXT_MAX_JSON = 200;
+
 export const WEAK_TEXT_NOTICE = 'Advisory only: this section never changes the verdict, exit code or counts. A deterministic text heuristic flagged accessible names that look like placeholders or generic words. It reads text only and cannot judge images, visual design or page context, so a person should confirm each item.';
 
 export type WeakTextKind = 'generic' | 'vague-link' | 'placeholder' | 'file-name' | 'no-letters' | 'element-type';
@@ -35,13 +40,22 @@ export const WEAK_TEXT_WHY: Record<WeakTextKind, string> = {
   'element-type': 'repeats the element type or role, which assistive technology already announces',
 };
 
-/** Whole-name matches (after lower-casing, collapsing spaces and trimming end punctuation). */
-const GENERIC = new Set([
-  'image', 'images', 'img', 'picture', 'pic', 'photo', 'photograph', 'graphic', 'icon', 'logo', 'thumbnail', 'spacer',
-  'button', 'btn', 'link', 'hyperlink', 'input', 'field', 'text field', 'textbox', 'text box', 'form field', 'dropdown',
-  'drop down', 'element', 'svg', 'iframe', 'frame', 'object', 'graphic image', 'image link', 'link image', 'icon image',
-  'image icon', 'alt', 'alt text', 'aria label', 'aria-label',
+/**
+ * Whole-name matches (after lower-casing, collapsing spaces and trimming end punctuation), grouped by the
+ * element kind they describe. A word that names a kind is only weak on an element of that kind (or when the
+ * element is unknown): "Photo" on a camera-mode button, "Link" in an editor toolbar or "Input" on a source
+ * selector are purpose labels, while "photo" as an image's alt or "link" as a link's text are not.
+ */
+type ElementKind = 'image' | 'button' | 'link' | 'field';
+const GENERIC_BY_KIND: ReadonlyMap<ElementKind, ReadonlySet<string>> = new Map<ElementKind, ReadonlySet<string>>([
+  ['image', new Set(['image', 'images', 'img', 'picture', 'pic', 'photo', 'photograph', 'graphic', 'icon', 'logo', 'thumbnail',
+    'graphic image', 'icon image', 'image icon'])],
+  ['button', new Set(['button', 'btn'])],
+  ['link', new Set(['link', 'hyperlink', 'image link', 'link image'])],
+  ['field', new Set(['field', 'text field', 'textbox', 'text box', 'form field', 'dropdown', 'drop down'])],
 ]);
+/** Weak on any element. */
+const GENERIC_ANY = new Set(['spacer', 'element', 'svg', 'iframe', 'object', 'alt', 'alt text', 'aria label', 'aria-label']);
 const VAGUE = new Set([
   'click here', 'here', 'click', 'click me', 'more', 'read more', 'learn more', 'see more', 'more info', 'more information',
   'this', 'this link', 'link here', 'go here', 'tap here', 'press here', 'continue reading',
@@ -51,9 +65,12 @@ const PLACEHOLDER = new Set([
   'asdf', 'asdfgh', 'asdfghjkl', 'qwerty', 'foo', 'foobar', 'dummy', 'sample text', 'lorem', 'lorem ipsum',
   'n/a', 'null', 'undefined', 'nan', 'changeme', 'change me',
 ]);
-/** Patterns that may appear inside a longer name. All are clearly placeholder phrasing. */
+/**
+ * Phrase patterns: a name that starts with a placeholder marker ("TODO:", "lorem ipsum dolor") or contains
+ * template phrasing ("insert alt text here"). "Lorem Ipsum generator" is not matched.
+ */
 const PLACEHOLDER_PATTERNS: readonly RegExp[] = [
-  /\blorem ipsum\b/,
+  /^lorem ipsum dolor\b/,
   /^(todo|fixme|tbd|xxx)\s*[:(]/,
   /\btodo\(a11ygate\)/,
   /\b(insert|add|enter|put|your|write)( an?| the)? (alt( text)?|label|description|caption|title|name)( text)? here\b/,
@@ -65,19 +82,55 @@ const FILE_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|tiff?|heic)$/i;
 const CAMERA_NAME = /^(img|image|dsc|dscn|dscf|dcim|pxl|pic|photo|screenshot|screen shot|capture|untitled|file|banner|hero|icon|logo)[-_ ]?\d{2,}[\w-]*$/i;
 const HASHY = /^[a-f0-9]{16,}$/i;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+/** A stem that looks machine-made: it has a digit or a file-name separator. "Café" from cafe.jpg is not one. */
+const FILE_STEM = /[\d_.-]/;
 
-/** Implicit role words per tag, used for "name equals its element type". */
-const TAG_WORDS: Record<string, string[]> = {
-  a: ['link', 'anchor'], area: ['area', 'link'], button: ['button'], img: ['img', 'image'], input: ['input'],
-  select: ['select', 'combobox', 'listbox'], svg: ['svg', 'graphic'], iframe: ['iframe', 'frame'], frame: ['frame'],
-  object: ['object'], summary: ['summary'], textarea: ['textarea'],
-};
+/** Implicit role words per tag, used for "name equals its element type". A Map, so tag names such as
+ * "constructor" never reach Object.prototype. */
+const TAG_WORDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ['a', ['link', 'anchor']], ['area', ['area', 'link']], ['button', ['button']], ['img', ['img', 'image']], ['input', ['input']],
+  ['select', ['select', 'combobox', 'listbox']], ['svg', ['svg', 'graphic']], ['iframe', ['iframe', 'frame']], ['frame', ['frame']],
+  ['object', ['object']], ['summary', ['summary']], ['textarea', ['textarea']],
+]);
+
+const KIND_BY_TAG: ReadonlyMap<string, ElementKind> = new Map<string, ElementKind>([
+  ['img', 'image'], ['svg', 'image'], ['object', 'image'], ['picture', 'image'], ['canvas', 'image'],
+  ['a', 'link'], ['area', 'link'], ['button', 'button'], ['summary', 'button'],
+  ['input', 'field'], ['select', 'field'], ['textarea', 'field'],
+]);
+const KIND_BY_ROLE: ReadonlyMap<string, ElementKind> = new Map<string, ElementKind>([
+  ['img', 'image'], ['image', 'image'], ['graphics-document', 'image'], ['graphics-symbol', 'image'],
+  ['link', 'link'], ['button', 'button'], ['menuitem', 'button'], ['tab', 'button'], ['switch', 'button'],
+  ['textbox', 'field'], ['searchbox', 'field'], ['combobox', 'field'], ['listbox', 'field'], ['spinbutton', 'field'],
+]);
+
+function elementKind(context: WeakTextContext): ElementKind | null {
+  if (context.kind) return context.kind;
+  const role = context.role?.toLowerCase();
+  if (role && KIND_BY_ROLE.has(role)) return KIND_BY_ROLE.get(role)!;
+  const tag = context.tag?.toLowerCase();
+  if (!tag) return null;
+  if (tag === 'input') {
+    const type = context.type?.toLowerCase() ?? '';
+    if (type === 'image') return 'image';
+    if (['button', 'submit', 'reset'].includes(type)) return 'button';
+  }
+  return KIND_BY_TAG.get(tag) ?? null;
+}
 
 export function normalizeName(text: string): string {
   return text.normalize('NFKC').replace(/\s+/g, ' ').trim();
 }
 
-export type WeakTextContext = { tag?: string; role?: string; src?: string };
+export type WeakTextContext = {
+  tag?: string;
+  role?: string;
+  src?: string;
+  /** input type, used to tell image/button inputs from fields. */
+  type?: string;
+  /** Overrides tag/role, e.g. 'image' when a link's whole name is the alt of an image inside it. */
+  kind?: ElementKind;
+};
 
 /**
  * Returns why `text` is weak, or null when it looks fine (or is empty: a missing name is axe's job, and
@@ -91,18 +144,22 @@ export function weakTextReason(text: string, context: WeakTextContext = {}): Wea
   const lower = name.toLowerCase();
   const bare = lower.replace(/^[\s"'“”‘’«»([{]+|[\s"'“”‘’«»)\]}.,:;!?…]+$/gu, '').replace(/\s+/g, ' ');
   if (!bare) return 'no-letters';
-  const tag = context.tag?.toLowerCase();
-  const role = context.role?.toLowerCase();
-  if ((tag && (TAG_WORDS[tag] ?? [tag]).includes(bare)) || (role && bare === role)) return 'element-type';
+  const tag = typeof context.tag === 'string' ? context.tag.toLowerCase() : undefined;
+  const role = typeof context.role === 'string' ? context.role.toLowerCase() : undefined;
+  if ((tag && (TAG_WORDS.get(tag) ?? [tag]).includes(bare)) || (role && bare === role)) return 'element-type';
   if (PLACEHOLDER.has(bare) || PLACEHOLDER_PATTERNS.some((re) => re.test(bare))) return 'placeholder';
   if (VAGUE.has(bare)) return 'vague-link';
-  if (GENERIC.has(bare)) return 'generic';
+  if (GENERIC_ANY.has(bare)) return 'generic';
+  const kind = elementKind(context);
+  for (const [wordKind, words] of GENERIC_BY_KIND) {
+    if ((kind === null || kind === wordKind) && words.has(bare)) return 'generic';
+  }
   if (FILE_EXT.test(bare) && !/\s/.test(bare)) return 'file-name';
   if (CAMERA_NAME.test(bare) || HASHY.test(bare)) return 'file-name';
-  if (context.src) {
+  if (typeof context.src === 'string' && context.src) {
     const file = decodeSafe(context.src.split(/[?#]/)[0]!.split('/').pop() ?? '').toLowerCase();
     const stem = file.replace(/\.[a-z0-9]{2,5}$/, '');
-    if (file && (bare === file || (stem.length > 2 && bare === stem))) return 'file-name';
+    if (file && (bare === file || (stem.length > 2 && FILE_STEM.test(stem) && bare === stem))) return 'file-name';
   }
   return null;
 }
@@ -114,11 +171,12 @@ function decodeSafe(value: string): string {
 // ---------------------------------------------------------------------------------------------
 // Reading a candidate accessible name from an axe node's `html` snippet (regex only, no DOM).
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+const ENTITIES: ReadonlyMap<string, string> = new Map([['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"], ['nbsp', ' '], ['#39', "'"]]);
 function decodeEntities(value: string): string {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (match, code: string) => {
     const lower = code.toLowerCase();
-    if (lower in ENTITIES) return ENTITIES[lower]!;
+    const named = ENTITIES.get(lower);
+    if (named !== undefined) return named;
     if (lower.startsWith('#x')) return safeChar(parseInt(lower.slice(2), 16), match);
     if (lower.startsWith('#')) return safeChar(parseInt(lower.slice(1), 10), match);
     return match;
@@ -128,27 +186,42 @@ function safeChar(code: number, fallback: string): string {
   return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : fallback;
 }
 
-function attributes(startTag: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
+type Attributes = { get(key: string): string | undefined };
+function attributes(startTag: string): Attributes {
+  const attrs = new Map<string, string>();
   const body = startTag.replace(/^<[^\s/>]+/, '').replace(/\/?>$/, '');
   for (const m of body.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
     const key = m[1]!.toLowerCase();
-    if (!(key in attrs)) attrs[key] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
+    if (!attrs.has(key)) attrs.set(key, decodeEntities(m[2] ?? m[3] ?? m[4] ?? ''));
   }
   return attrs;
 }
 
-function visibleText(inner: string): string {
+/**
+ * Inner markup whose contribution to the name a regex cannot resolve: hidden content (hidden, inline
+ * display/visibility styles, visually-hidden classes), nested names (aria-label/labelledby/role, e.g. an
+ * <img aria-label> inside a button) and embedded controls. The reader returns null for these.
+ */
+const UNRESOLVED_INNER = /<[a-z][\w:-]*\b[^>]*\b(hidden\b|aria-label\b|aria-labelledby\b|aria-describedby\b|role\s*=|style\s*=\s*["'][^"']*(display|visibility|clip|font-size\s*:\s*0)|class\s*=\s*["'][^"']*\b(sr-only|visually-hidden|visuallyhidden|screen-reader|a11y-hidden|hidden|offscreen)\b)|<(input|select|textarea|object|iframe|slot|canvas)\b/i;
+
+/** Visible text of inner markup plus whether all of it came from the alt of inner images; null when unsure. */
+function visibleText(inner: string): { text: string; fromImgAlt: boolean } | null {
   const withoutHidden = inner
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, ' ')
     .replace(/<([a-z][\w-]*)\b[^>]*\baria-hidden\s*=\s*["']?true["']?[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+  if (/aria-hidden/i.test(withoutHidden) || UNRESOLVED_INNER.test(withoutHidden)) return null;
   // An <img> inside a link/button contributes its alt to the name.
-  const withAlt = withoutHidden.replace(/<img\b[^>]*>/gi, (tag) => ` ${attributes(tag).alt ?? ''} `);
-  return normalizeName(decodeEntities(withAlt.replace(/<[^>]*>/g, ' ')));
+  const withAlt = withoutHidden.replace(/<img\b[^>]*>/gi, (tag) => ` ${attributes(tag).get('alt') ?? ''} `);
+  const text = normalizeName(decodeEntities(withAlt.replace(/<[^>]*>/g, ' ')));
+  const withoutAlt = normalizeName(decodeEntities(withoutHidden.replace(/<[^>]*>/g, ' ')));
+  return { text, fromImgAlt: !!text && !withoutAlt };
 }
 
-export type SnippetName = { text: string; tag: string; role?: string; src?: string; source: string };
+export type SnippetName = { text: string; tag: string; role?: string; src?: string; type?: string; kind?: ElementKind; source: string };
+
+/** Form fields take their name from a <label> elsewhere in the page, so only aria-label is trusted. */
+const FIELD_TAGS = new Set(['input', 'select', 'textarea']);
 
 /**
  * Best-effort accessible name from a snippet. Returns null when the name cannot be read from the
@@ -162,32 +235,41 @@ export function accessibleTextFromHtml(html: string): SnippetName | null {
   const tag = start[1]!.toLowerCase();
   if (tag === 'html' || tag === 'head' || tag === 'body') return null;
   const attrs = attributes(start[0]);
-  const role = attrs.role?.trim().split(/\s+/)[0]?.toLowerCase() || undefined;
-  const base = { tag, ...(role ? { role } : {}), ...(attrs.src ? { src: attrs.src } : {}) };
-  if (attrs['aria-labelledby']?.trim()) return null;
-  if (attrs['aria-label']?.trim()) return { ...base, text: attrs['aria-label'], source: 'aria-label' };
-  if ((tag === 'img' || tag === 'area' || (tag === 'input' && attrs.type?.toLowerCase() === 'image')) && attrs.alt !== undefined) {
-    return attrs.alt.trim() ? { ...base, text: attrs.alt, source: 'alt' } : null;
+  const role = attrs.get('role')?.trim().split(/\s+/)[0]?.toLowerCase() || undefined;
+  const type = attrs.get('type')?.trim().toLowerCase() || undefined;
+  const src = attrs.get('src');
+  const base = { tag, ...(role ? { role } : {}), ...(src ? { src } : {}), ...(type ? { type } : {}) };
+  if (attrs.get('aria-labelledby')?.trim()) return null;
+  const ariaLabel = attrs.get('aria-label');
+  if (ariaLabel?.trim()) return { ...base, text: ariaLabel, source: 'aria-label' };
+  const alt = attrs.get('alt');
+  if ((tag === 'img' || tag === 'area' || (tag === 'input' && type === 'image')) && alt !== undefined) {
+    return alt.trim() ? { ...base, text: alt, source: 'alt' } : null;
   }
-  if (tag === 'input' && ['button', 'submit', 'reset'].includes(attrs.type?.toLowerCase() ?? '') && attrs.value?.trim()) {
-    return { ...base, text: attrs.value, source: 'value' };
+  const value = attrs.get('value');
+  if (tag === 'input' && ['button', 'submit', 'reset'].includes(type ?? '') && value?.trim()) {
+    return { ...base, text: value, source: 'value' };
   }
-  const voidish = /^(img|input|area|iframe|frame|select|textarea|object|embed)$/.test(tag);
+  if (FIELD_TAGS.has(tag)) return null;
+  const voidish = /^(img|area|iframe|frame|object|embed)$/.test(tag);
   if (!voidish) {
     const closing = source.toLowerCase().lastIndexOf(`</${tag}`);
-    // Truncated snippets (axe shortens long markup) are skipped: the visible text may be incomplete.
-    if (closing >= start[0].length) {
-      const inner = source.slice(start[0].length, closing);
-      if (tag === 'svg') {
-        const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
-        if (title && visibleText(title)) return { ...base, text: visibleText(title), source: 'svg title' };
-      } else {
-        const text = visibleText(inner);
-        if (text) return { ...base, text, source: 'text' };
-      }
+    // A cut-off snippet (axe shortens long markup) can still give a start-tag name above, but its visible
+    // text may be incomplete, so it is not read and the reader stays quiet.
+    if (closing < start[0].length) return null;
+    const inner = source.slice(start[0].length, closing);
+    if (tag === 'svg') {
+      const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
+      const titleText = title === undefined ? null : visibleText(title);
+      if (titleText?.text) return { ...base, text: titleText.text, source: 'svg title' };
+    } else {
+      const visible = visibleText(inner);
+      if (visible === null) return null;
+      if (visible.text) return { ...base, text: visible.text, source: visible.fromImgAlt ? 'img alt' : 'text', ...(visible.fromImgAlt ? { kind: 'image' as const } : {}) };
     }
   }
-  if (attrs.title?.trim()) return { ...base, text: attrs.title, source: 'title' };
+  const title = attrs.get('title');
+  if (title?.trim()) return { ...base, text: title, source: 'title' };
   return null;
 }
 
@@ -216,7 +298,11 @@ function check(scope: WeakTextWarning['scope'], f: { ruleId: string; url: string
   if (!name) return null;
   const kind = weakTextReason(name.text, name);
   if (!kind) return null;
-  return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: f.selector, fingerprint: f.fingerprint, text: normalizeName(name.text).slice(0, 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
+  return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
+}
+
+function clip(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
 /**
@@ -272,7 +358,10 @@ export function namePassNodes(documents: readonly { text: string }[]): PassNode[
         if (!isRecord(rule) || typeof rule.id !== 'string' || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
         for (const node of rule.nodes) {
           if (!isRecord(node) || typeof node.html !== 'string' || !Array.isArray(node.target)) continue;
-          const parts = node.target.map((part) => Array.isArray(part) ? part.map(String).join(' ') : typeof part === 'string' ? part : '');
+          // Only plain strings (or arrays of strings, for shadow DOM) are read; anything else skips the node
+          // without coercion, so odd optional evidence can never throw.
+          const parts = node.target.map((part: unknown) => typeof part === 'string' ? part
+            : Array.isArray(part) && part.every((p) => typeof p === 'string') ? part.join(' ') : '');
           if (!parts.length || parts.some((part) => !part.trim())) continue;
           out.push({ ruleId: rule.id, url: result.url, selector: parts.join(' '), html: node.html });
         }
