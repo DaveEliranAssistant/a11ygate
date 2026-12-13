@@ -1,0 +1,266 @@
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { gateFingerprint } from '@/lib/compare';
+import { DISCLAIMER, LEGAL_DISCLAIMER } from '@/lib/copy';
+import { prSummaryMarkdown, weakTextSection } from '@/lib/export-markdown';
+import { diffScans } from '@/lib/diff';
+import { accessibleTextFromHtml, collectWeakText, namePassNodes, WEAK_TEXT_RULES, weakTextReason } from '@/lib/weak-text';
+import { run } from '@/packages/cli/src/run';
+import { parseArgs } from '@/packages/cli/src/args';
+import { loadEffectiveConfig } from '@/packages/cli/src/effective-config';
+import { buildCommentBody } from '@/action/comment.mjs';
+import type { Finding } from '@/lib/types';
+import { makeFinding } from './helpers';
+
+const FIXTURES = path.join(__dirname, 'fixtures', 'weak-text');
+const HEADING = '## Weak accessible text (advisory)';
+const env = (vars: Record<string, string> = {}) => vars as NodeJS.ProcessEnv;
+
+describe('weakTextReason (checker)', () => {
+  it.each([
+    ['image', 'generic'], ['Image', 'generic'], ['icon', 'generic'], ['button', 'generic'], ['link', 'generic'],
+    ['Logo', 'generic'], ['  img  ', 'generic'], ['spacer', 'generic'], ['alt text', 'generic'],
+    ['click here', 'vague-link'], ['Click here!', 'vague-link'], ['here', 'vague-link'], ['Read more', 'vague-link'],
+    ['read more…', 'vague-link'], ['Learn more', 'vague-link'], ['more', 'vague-link'],
+    ['TODO', 'placeholder'], ['tbd', 'placeholder'], ['TODO: describe hero', 'placeholder'], ['TODO(a11ygate) confirm', 'placeholder'],
+    ['Lorem ipsum dolor sit amet', 'placeholder'], ['untitled', 'placeholder'], ['Untitled-1', 'placeholder'], ['test', 'placeholder'],
+    ['asdf', 'placeholder'], ['undefined', 'placeholder'], ['null', 'placeholder'], ['N/A', 'placeholder'],
+    ['Insert alt text here', 'placeholder'], ['alt text goes here', 'placeholder'], ['placeholder', 'placeholder'],
+    ['img_1234.png', 'file-name'], ['IMG_1234.JPG', 'file-name'], ['hero-banner.webp', 'file-name'], ['DSC01234', 'file-name'],
+    ['PXL_20261201_101010', 'file-name'], ['3f2a9c0d4b5e6f7a8b9c', 'file-name'],
+    ['...', 'no-letters'], ['!!!', 'no-letters'], ['---', 'no-letters'], ['×', 'no-letters'], ['→', 'no-letters'], ['🔍', 'no-letters'],
+  ] as const)('flags %j as %s', (text, kind) => {
+    expect(weakTextReason(text)).toBe(kind);
+  });
+
+  it.each([
+    'Search', 'Add to cart', 'Close', 'Menu', 'Read more about pricing', 'Learn more about our refund policy', 'Home',
+    'Submit', 'Next', 'Previous page', 'Name', 'Email address', 'Title', 'Description', 'URL', 'Select', 'Details',
+    'Logo of Acme Corp', 'Company logo: Acme', 'Photo of the team at the 2026 offsite', 'Icon set download', 'Todo list',
+    'Add todo', 'Test results for March', 'Download report.pdf', 'https://example.com', 'A', 'X', 'Go', '2026',
+    'Button mushrooms, 250 g', 'Image gallery of the new kitchen',
+    // Non-English text is never flagged for being non-English.
+    'חיפוש', 'סגור', 'הוסף לעגלה', 'קרא עוד על המחירים', 'بحث', 'Поиск', '検索', '搜索', 'Ελληνικά', 'Suche', 'Rechercher', 'Buscar',
+    // Empty names are axe's job (and alt="" is a legitimate decorative marker).
+    '', '   ',
+  ])('does not flag %j', (text) => {
+    expect(weakTextReason(text)).toBeNull();
+  });
+
+  it('flags a name equal to the element tag or role, and alt equal to the image file name', () => {
+    expect(weakTextReason('iframe', { tag: 'iframe' })).toBe('element-type');
+    expect(weakTextReason('Frame', { tag: 'iframe' })).toBe('element-type');
+    expect(weakTextReason('dialog', { role: 'dialog' })).toBe('element-type');
+    expect(weakTextReason('combobox', { tag: 'select' })).toBe('element-type');
+    expect(weakTextReason('hero-banner', { tag: 'img', src: '/assets/hero-banner.jpg?v=2' })).toBe('file-name');
+    expect(weakTextReason('Hero banner', { tag: 'img', src: '/assets/hero-banner.jpg' })).toBeNull();
+    expect(weakTextReason('Menu', { tag: 'button' })).toBeNull();
+    expect(weakTextReason('A', { tag: 'a' })).toBeNull();
+  });
+
+  it('is deterministic and pure', () => {
+    const inputs = ['image', 'Search', 'click here', 'חיפוש', '...'];
+    expect(inputs.map((t) => weakTextReason(t))).toEqual(inputs.map((t) => weakTextReason(t)));
+  });
+});
+
+describe('accessibleTextFromHtml (snippet reader)', () => {
+  it.each([
+    ['<img src="a.png" alt="image">', 'image', 'alt'],
+    ['<img src="a.png" aria-label="Team photo" alt="x">', 'Team photo', 'aria-label'],
+    ['<a href="/p">click <b>here</b></a>', 'click here', 'text'],
+    ['<a href="/p"><img src="i.png" alt="link"></a>', 'link', 'text'],
+    ['<button><svg aria-hidden="true"><title>icon</title></svg>Add to cart</button>', 'Add to cart', 'text'],
+    ['<input type="submit" value="button">', 'button', 'value'],
+    ['<input type="image" src="go.png" alt="go.png">', 'go.png', 'alt'],
+    ['<svg role="img"><title>graphic</title><path d=""></path></svg>', 'graphic', 'svg title'],
+    ['<iframe src="/map" title="iframe"></iframe>', 'iframe', 'title'],
+    // Entities are decoded once (no double decoding); NFKC folds the ellipsis character to three dots.
+    ['<a href="/x">&amp;hellip;&#8230;</a>', '&hellip;...', 'text'],
+  ])('%s → %j', (html, text, source) => {
+    expect(accessibleTextFromHtml(html)).toMatchObject({ text, source });
+  });
+
+  it.each([
+    '<img src="a.png">', '<img src="a.png" alt="">', '<a href="/x" aria-labelledby="t1">here</a>', '<html lang="en">',
+    '<a href="/x">this text is cut off because axe trunc', 'not html', '<input type="text">', '<button></button>',
+  ])('returns null when the name cannot be read: %s', (html) => {
+    expect(accessibleTextFromHtml(html)).toBeNull();
+  });
+});
+
+describe('collectWeakText', () => {
+  const f = (over: Partial<Finding> & Pick<Finding, 'fingerprint' | 'ruleId'>) => makeFinding({ url: 'https://shop.test/p', path: '/p', ...over });
+
+  it('checks reported name-rule findings and fixed findings via current passes; ignores other rules', () => {
+    const reported = [
+      f({ ruleId: 'link-name', selector: 'a.a', fingerprint: 'link-name|a.a|/p', html: '<a href="/x" title="link"></a>' }),
+      f({ ruleId: 'color-contrast', selector: '.c', fingerprint: 'color-contrast|.c|/p', html: '<a href="/x">click here</a>' }),
+    ];
+    const fixed = [
+      f({ ruleId: 'image-alt', selector: 'img.hero', fingerprint: gateFingerprint('image-alt', 'img.hero', 'https://shop.test/p'), html: '<img class="hero" src="h.jpg">' }),
+      f({ ruleId: 'button-name', selector: '.ok', fingerprint: gateFingerprint('button-name', '.ok', 'https://shop.test/p'), html: '<button class="ok"></button>' }),
+      f({ ruleId: 'image-alt', selector: 'img.gone', fingerprint: gateFingerprint('image-alt', 'img.gone', 'https://shop.test/p'), html: '<img class="gone">' }),
+    ];
+    const passes = [
+      { ruleId: 'image-alt', url: 'http://localhost:3000/p', selector: 'img.hero', html: '<img class="hero" src="h.jpg" alt="h.jpg">' },
+      { ruleId: 'button-name', url: 'https://shop.test/p', selector: '.ok', html: '<button class="ok">Close</button>' },
+    ];
+    const warnings = collectWeakText({ reported, fixed, passes, fingerprintOf: gateFingerprint });
+    expect(warnings.map((w) => [w.scope, w.ruleId, w.selector, w.text, w.kind])).toEqual([
+      ['fixed', 'image-alt', 'img.hero', 'h.jpg', 'file-name'],
+      ['reported', 'link-name', 'a.a', 'link', 'element-type'],
+    ]);
+  });
+
+  it('keeps query/hash page states apart, like the gate fingerprint', () => {
+    const fixed = [f({ ruleId: 'image-alt', url: 'https://shop.test/p?tab=2', selector: 'img', fingerprint: gateFingerprint('image-alt', 'img', 'https://shop.test/p?tab=2'), html: '<img>' })];
+    const other = [{ ruleId: 'image-alt', url: 'https://shop.test/p', selector: 'img', html: '<img alt="image">' }];
+    const same = [{ ruleId: 'image-alt', url: 'https://shop.test/p?tab=2', selector: 'img', html: '<img alt="image">' }];
+    expect(collectWeakText({ reported: [], fixed, passes: other, fingerprintOf: gateFingerprint })).toEqual([]);
+    expect(collectWeakText({ reported: [], fixed, passes: same, fingerprintOf: gateFingerprint })).toHaveLength(1);
+  });
+
+  it('reads name-rule passes leniently from single, array and envelope documents', () => {
+    const result = (url: string) => ({ url, violations: [], passes: [
+      { id: 'image-alt', nodes: [{ target: ['img.a'], html: '<img alt="x">' }, { target: [['#host', 'img.b']], html: '<img>' }, { target: [], html: '' }, null] },
+      { id: 'color-contrast', nodes: [{ target: ['p'], html: '<p>x</p>' }] },
+      'junk',
+    ] });
+    const nodes = namePassNodes([
+      { text: JSON.stringify(result('https://a.test/')) },
+      { text: '﻿' + JSON.stringify([result('https://b.test/')]) },
+      { text: JSON.stringify({ results: [result('https://c.test/')] }) },
+      { text: '{not json' },
+      { text: JSON.stringify({ url: 'https://d.test/', violations: [], passes: 'nope' }) },
+    ]);
+    expect(nodes.map((n) => `${n.url} ${n.selector}`)).toEqual([
+      'https://a.test/ img.a', 'https://a.test/ #host img.b', 'https://b.test/ img.a', 'https://b.test/ #host img.b',
+      'https://c.test/ img.a', 'https://c.test/ #host img.b',
+    ]);
+    expect(WEAK_TEXT_RULES).toContain('image-alt');
+    expect(WEAK_TEXT_RULES).not.toContain('color-contrast');
+  });
+});
+
+describe('markdown section', () => {
+  const diff = diffScans([], []);
+  const base = { projectName: 'Demo', verdict: 'PASS' as const, threshold: 'serious' as const, diff, generatedAt: '2026-12-13T00:00:00.000Z', reason: 'r' };
+  const warning = { scope: 'fixed' as const, ruleId: 'image-alt', url: 'https://shop.test/p', path: '/p', selector: 'img`x', fingerprint: 'fp', text: 'image', source: 'alt', kind: 'generic' as const, why: 'a generic word that names the kind of element, not its content or purpose' };
+
+  it('renders no section (no empty heading) without warnings, and identical output to omitting the field', () => {
+    expect(weakTextSection(undefined)).toEqual([]);
+    expect(weakTextSection([])).toEqual([]);
+    expect(prSummaryMarkdown({ ...base, weakText: [] })).toBe(prSummaryMarkdown(base));
+    expect(prSummaryMarkdown(base)).not.toContain('Weak accessible text');
+  });
+
+  it('renders the advisory section with page, selector, rule, text and why, keeping the disclaimers', () => {
+    const md = prSummaryMarkdown({ ...base, weakText: [warning] });
+    expect(md).toContain(HEADING);
+    expect(md).toContain('never changes the verdict, exit code or counts');
+    expect(md).toContain('- **image-alt** on `https://shop.test/p` — `img\'x` — finding no longer reported; current name (alt) is "image": a generic word');
+    expect(md).toContain(DISCLAIMER);
+    expect(md).toContain(LEGAL_DISCLAIMER);
+    expect(md).not.toMatch(/fake|certif(ied|y) (the )?fix|blocked/i);
+    // Only the section is added.
+    expect(md.replace(weakTextSection([warning]).join('\n') + '\n', '')).toBe(prSummaryMarkdown(base));
+  });
+
+  it('the PR comment body renders with and without warnings', () => {
+    const withWarnings = buildCommentBody(prSummaryMarkdown({ ...base, weakText: [warning] }));
+    const without = buildCommentBody(prSummaryMarkdown(base));
+    expect(withWarnings.startsWith('<!-- a11ygate -->')).toBe(true);
+    expect(withWarnings).toContain(HEADING);
+    expect(withWarnings).toContain('| New | 0 |');
+    expect(without.startsWith('<!-- a11ygate -->')).toBe(true);
+    expect(without).not.toContain('Weak accessible text');
+    expect(without).toContain('| New | 0 |');
+  });
+});
+
+describe('CLI gate integration and invariance', () => {
+  const dirs: string[] = [];
+  afterEach(async () => { await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true }))); });
+  const now = () => new Date('2026-12-13T09:30:00.000Z');
+
+  async function gate(current: string, extra: string[] = [], opts: { yaml?: string; env?: Record<string, string> } = {}) {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), 'a11ygate-weak-')); dirs.push(cwd);
+    await copyFile(path.join(FIXTURES, 'baseline.json'), path.join(cwd, 'baseline.json'));
+    await copyFile(path.join(FIXTURES, current), path.join(cwd, 'current.json'));
+    if (opts.yaml !== undefined) await writeFile(path.join(cwd, '.a11ygate.yml'), opts.yaml);
+    let stdout = '';
+    const code = await run(['--current', 'current.json', '--baseline', 'baseline.json', '--markdown', 'summary.md', '--json', 'result.json', '--out-dir', 'out', '--format', 'sarif,junit,gitlab-codequality', ...extra],
+      { cwd, now, env: env(opts.env), stdout: (c) => { stdout += c; }, stderr: () => {} });
+    const read = (name: string) => readFile(path.join(cwd, name), 'utf8');
+    return { code, stdout, markdown: await read('summary.md'), json: JSON.parse(await read('result.json')), sarif: await read('out/a11ygate.sarif'), junit: await read('out/a11ygate.junit.xml'), codequality: await read('out/a11ygate.gitlab-codequality.json') };
+  }
+
+  it('posts the advisory section for weak names on fixed findings and in JSON', async () => {
+    const r = await gate('current.json');
+    expect(r.code).toBe(0);
+    expect(r.json.verdict).toBe('PASS');
+    expect(r.markdown).toContain(HEADING);
+    expect(r.markdown).toContain('- **image-alt** on `http://127.0.0.1:4173/products` — `img.hero` — finding no longer reported; current name (alt) is "image"');
+    expect(r.markdown).toContain('- **link-name** on `http://127.0.0.1:4173/products` — `a.pricing` — finding no longer reported; current name (text) is "click here"');
+    expect(r.markdown).not.toContain('Add to cart');
+    expect(r.stdout).toBe(r.markdown);
+    expect(r.json.weakText.advisory).toBe(true);
+    expect(r.json.weakText.warnings.map((w: { ruleId: string; kind: string }) => `${w.ruleId}:${w.kind}`)).toEqual(['image-alt:element-type', 'link-name:vague-link']);
+  });
+
+  it('exit code, verdict, reason, counts, findings, SARIF, JUnit and Code Quality are identical with and without warnings', async () => {
+    const withWarnings = await gate('current.json');
+    const variants = [await gate('current.json', ['--no-weak-text-warning']), await gate('current-no-passes.json')];
+    for (const r of variants) {
+      expect(r.markdown).not.toContain('Weak accessible text');
+      expect(r.json).not.toHaveProperty('weakText');
+      expect(r.code).toBe(withWarnings.code);
+      const { weakText: _w, ...rest } = withWarnings.json;
+      void _w;
+      expect(r.json).toEqual(rest);
+      expect(r.sarif).toBe(withWarnings.sarif);
+      expect(r.junit).toBe(withWarnings.junit);
+      expect(r.codequality).toBe(withWarnings.codequality);
+      expect(withWarnings.markdown.replace(/## Weak accessible text \(advisory\)\n[\s\S]*?\n\n(?=## Manual evidence)/, '')).toBe(r.markdown);
+    }
+    expect(withWarnings.json.counts).toEqual({ new: 0, fixed: 3, stillOpen: 1 });
+    expect(withWarnings.json.verdict).toBe('PASS');
+  });
+
+  it('does not change a failing gate either: exit 1 / FAIL with and without warnings', async () => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), 'a11ygate-weak-')); dirs.push(cwd);
+    await copyFile(path.join(FIXTURES, 'baseline.json'), path.join(cwd, 'baseline.json'));
+    const regressed = JSON.parse(await readFile(path.join(FIXTURES, 'current.json'), 'utf8'));
+    regressed[0].violations[0].nodes.push({ target: ['.sale'], html: '<span class="sale">-20%</span>' });
+    await writeFile(path.join(cwd, 'current.json'), JSON.stringify(regressed));
+    const runOnce = async (extra: string[]) => {
+      let out = '';
+      const code = await run(['--current', 'current.json', '--baseline', 'baseline.json', '--json', '-', ...extra], { cwd, now, env: env(), stdout: (c) => { out += c; }, stderr: () => {} });
+      return { code, json: JSON.parse(out) };
+    };
+    const on = await runOnce([]);
+    const off = await runOnce(['--no-weak-text-warning']);
+    expect(on.json.weakText.warnings).toHaveLength(2);
+    expect(on.code).toBe(1);
+    expect(off.code).toBe(1);
+    expect(on.json.verdict).toBe('FAIL');
+    const { weakText: _w, ...rest } = on.json;
+    void _w;
+    expect(off.json).toEqual(rest);
+    expect(on.json.counts).toEqual({ new: 1, fixed: 3, stillOpen: 1 });
+  });
+
+  it('can be disabled from .a11ygate.yml and the environment, following config precedence', async () => {
+    expect((await gate('current.json', [], { yaml: 'noWeakTextWarning: true\n' })).markdown).not.toContain('Weak accessible text');
+    expect((await gate('current.json', [], { env: { A11YGATE_NO_WEAK_TEXT_WARNING: 'true' } })).markdown).not.toContain('Weak accessible text');
+    expect((await gate('current.json', [], { yaml: 'noWeakTextWarning: false\n' })).markdown).toContain(HEADING);
+    const config = loadEffectiveConfig('ci', ['--current', 'c.json'], { repoConfig: 'noWeakTextWarning: true\n', env: {} });
+    expect(config.sources.noWeakTextWarning).toBe('.a11ygate.yml');
+    expect(parseArgs(config.argv)).toMatchObject({ ok: true, options: { noWeakTextWarning: true } });
+    expect(() => loadEffectiveConfig('ci', ['--no-weak-text-warning=true'], { repoConfig: null, env: {} })).toThrow('takes no value');
+    expect(loadEffectiveConfig('scan', [], { repoConfig: 'url: https://site.test/\nnoWeakTextWarning: true\n', env: {} }).argv).not.toContain('--no-weak-text-warning');
+  });
+});

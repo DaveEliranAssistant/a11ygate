@@ -45,6 +45,8 @@ Options:
                                Requires --out-dir. Exit codes are unchanged.
       --out-dir <dir>          Write a11ygate.json and a11ygate.md here, plus any --format files
                                (a11ygate.junit.xml, a11ygate.sarif).
+      --no-weak-text-warning   Omit the advisory "Weak accessible text" section (placeholder or generic
+                               accessible names). It never changes the verdict, exit code or counts.
   -h, --help                   Show this help.
       --version                Show the version.
 

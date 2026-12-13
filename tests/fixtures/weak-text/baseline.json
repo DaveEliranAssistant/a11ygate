@@ -1,0 +1,103 @@
+[
+  {
+    "_fixture": "SYNTHETIC weak-text fixture. Not a real axe-core scan.",
+    "url": "http://127.0.0.1:4173/products",
+    "testEngine": {
+      "name": "axe-core",
+      "version": "4.14.0"
+    },
+    "toolOptions": {
+      "runOnly": {
+        "type": "tag",
+        "values": [
+          "wcag2a",
+          "wcag2aa"
+        ]
+      }
+    },
+    "scanConfig": {
+      "source": "fixture",
+      "viewport": "1280x800"
+    },
+    "timestamp": "2026-12-01T09:00:00.000Z",
+    "violations": [
+      {
+        "id": "image-alt",
+        "impact": "critical",
+        "tags": [
+          "cat.text-alternatives",
+          "wcag2a",
+          "wcag111"
+        ],
+        "help": "Images must have alternative text",
+        "helpUrl": "https://dequeuniversity.com/rules/axe/4.14/image-alt",
+        "nodes": [
+          {
+            "target": [
+              "img.hero"
+            ],
+            "html": "<img class=\"hero\" src=\"/img/IMG_1234.jpg\">"
+          }
+        ]
+      },
+      {
+        "id": "button-name",
+        "impact": "critical",
+        "tags": [
+          "cat.name-role-value",
+          "wcag2a",
+          "wcag412"
+        ],
+        "help": "Buttons must have discernible text",
+        "helpUrl": "https://dequeuniversity.com/rules/axe/4.14/button-name",
+        "nodes": [
+          {
+            "target": [
+              ".cart-btn"
+            ],
+            "html": "<button class=\"cart-btn\"><svg></svg></button>"
+          }
+        ]
+      },
+      {
+        "id": "link-name",
+        "impact": "serious",
+        "tags": [
+          "cat.name-role-value",
+          "wcag2a",
+          "wcag244",
+          "wcag412"
+        ],
+        "help": "Links must have discernible text",
+        "helpUrl": "https://dequeuniversity.com/rules/axe/4.14/link-name",
+        "nodes": [
+          {
+            "target": [
+              "a.pricing"
+            ],
+            "html": "<a class=\"pricing\" href=\"/pricing\"><i class=\"icon\"></i></a>"
+          }
+        ]
+      },
+      {
+        "id": "color-contrast",
+        "impact": "serious",
+        "tags": [
+          "cat.color",
+          "wcag2aa",
+          "wcag143"
+        ],
+        "help": "Elements must meet minimum color contrast ratio thresholds",
+        "helpUrl": "https://dequeuniversity.com/rules/axe/4.14/color-contrast",
+        "nodes": [
+          {
+            "target": [
+              ".price"
+            ],
+            "html": "<span class=\"price\">€12</span>"
+          }
+        ]
+      }
+    ]
+  }
+]

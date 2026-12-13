@@ -20,7 +20,7 @@ import { baselineDocument, baselineReview } from '@/lib/export-baseline';
 import { findingGuidance } from '@/lib/guidance';
 import { parseManualEvidence, type ManualCheck } from '@/lib/manual-evidence';
 import { prSummaryMarkdown } from '@/lib/export-markdown';
-import { compareScans } from '@/lib/compare';
+import { compareScans, gateFingerprint } from '@/lib/compare';
 import { gateVerdict, verdictReason } from '@/lib/gate';
 import { axeJsonTooLargeMessage, MAX_AXE_JSON_BYTES } from '@/lib/limits';
 import { parseAxeDocuments } from '@/lib/parse';
@@ -29,6 +29,7 @@ import type { AxeResults, DiffedFinding, Impact, Verdict } from '@/lib/types';
 import { toJunit } from '@/lib/export-junit';
 import { toGitlabCodeQuality } from '@/lib/export-gitlab-codequality';
 import { toSarif } from '@/lib/export-sarif';
+import { collectWeakText, namePassNodes, WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
 import { formatFileName, formatReportFromGate } from '@/lib/report-formats';
 
 import { loadEffectiveConfig } from './effective-config';
@@ -132,6 +133,7 @@ function reportJson(input: {
   currentResults: AxeResults[];
   manualChecks: ManualCheck[];
   synthetic: boolean;
+  weakText: readonly WeakTextWarning[];
 }): string {
   return `${JSON.stringify(
     {
@@ -162,6 +164,8 @@ function reportJson(input: {
         stillOpen: input.diff.stillOpen.map(findingJson),
         unassessed: (input.diff.unassessed ?? []).map(findingJson),
       },
+      // Additive, advisory and only present when warnings exist; never part of verdict or counts.
+      ...(input.weakText.length ? { weakText: { advisory: true, notice: WEAK_TEXT_NOTICE, warnings: input.weakText } } : {}),
     },
     null,
     2,
@@ -311,6 +315,13 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
   const reason = verdict === 'INCOMPLETE'
     ? 'Missing, failed or materially incomparable scan coverage prevents a regression PASS.'
     : verdictReason(diff.newFindings, options.threshold);
+  // Advisory only (weak accessible text): computed after the verdict and never read by it.
+  const weakText = options.noWeakTextWarning ? [] : collectWeakText({
+    reported: [...diff.newFindings, ...diff.stillOpen],
+    fixed: diff.fixedFindings,
+    passes: namePassNodes(currentRead.documents),
+    fingerprintOf: gateFingerprint,
+  });
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();
@@ -323,8 +334,9 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     reason,
     manualChecks,
     synthetic: current.synthetic || baselineSynthetic,
+    weakText,
   });
-  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic });
+  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic, weakText });
 
   if (options.updateBaseline) {
     if (diff.coverage?.status === 'incomplete') {

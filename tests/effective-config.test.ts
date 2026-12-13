@@ -70,7 +70,8 @@ describe('every schema key reaches an effective command option', () => {
   it('fails on schema drift, including nested auth properties', () => {
     expect(Object.keys(CONFIG_WIRING).sort()).toEqual(leaves(CONFIG_SCHEMA).sort());
     expect([...new Set(Object.keys(CONFIG_WIRING).map(key => key.split('.')[0]))].sort()).toEqual(Object.keys(CONFIG_SCHEMA.properties!).sort());
-    expect([...cases.map(([key]) => key), 'modelFixes', 'ciTarget'].sort()).toEqual(leaves(CONFIG_SCHEMA).sort());
+    // noWeakTextWarning is ci-only (advisory report section); covered in tests/weak-text.test.ts.
+    expect([...cases.map(([key]) => key), 'modelFixes', 'ciTarget', 'noWeakTextWarning'].sort()).toEqual(leaves(CONFIG_SCHEMA).sort());
     expect(CONFIG_SCHEMA.properties?.auth?.type).toBe('object'); // auth is the container for all five covered leaves.
     expect(Object.values(CONFIG_WIRING).every(w => w.commands.length > 0)).toBe(true);
   });

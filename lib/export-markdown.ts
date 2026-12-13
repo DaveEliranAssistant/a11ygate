@@ -3,6 +3,7 @@ import { formatStandards } from '@/lib/mapping';
 import { findingGuidance } from '@/lib/guidance';
 import type { ManualCheck } from '@/lib/manual-evidence';
 import type { DiffResult, Impact, Verdict } from '@/lib/types';
+import { WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
 
 export type SummaryInput = {
   projectName: string;
@@ -13,6 +14,8 @@ export type SummaryInput = {
   reason: string;
   manualChecks?: ManualCheck[];
   synthetic?: boolean;
+  /** Advisory weak-accessible-text warnings; rendered only when non-empty. Never affects verdict or counts. */
+  weakText?: readonly WeakTextWarning[];
 };
 
 export function cell(value: string): string {
@@ -29,6 +32,14 @@ function findingLine(finding: DiffResult['all'][number]): string {
 function section(title: string, findings: DiffResult['all']): string[] {
   if (findings.length === 0) return [`## ${title}`, '', 'None.', ''];
   return [`## ${title}`, '', ...findings.map(findingLine), ''];
+}
+
+/** Advisory section; empty (no heading at all) when there are no warnings. */
+export function weakTextSection(warnings: readonly WeakTextWarning[] | undefined): string[] {
+  if (!warnings?.length) return [];
+  return ['## Weak accessible text (advisory)', '', WEAK_TEXT_NOTICE, '',
+    ...warnings.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` — \`${cell(w.selector.replace(/`/g, "'"))}\` — ${w.scope === 'fixed' ? 'finding no longer reported; current name' : 'reported element; name'} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    ''];
 }
 
 export function prSummaryMarkdown(input: SummaryInput): string {
@@ -60,6 +71,7 @@ export function prSummaryMarkdown(input: SummaryInput): string {
     ...section('Fixed', input.diff.fixedFindings),
     ...section('Still open', input.diff.stillOpen),
     ...section('Unassessed — not verified fixed', input.diff.unassessed ?? []),
+    ...weakTextSection(input.weakText),
     '## Manual evidence — separate from automated checks',
     'Self-reported, editable human assertions. Reviewer identity and freshness are not verified. These records do not improve the automated gate; absent evidence is unassessed.',
     ...(input.manualChecks?.length ? input.manualChecks.map(c => `- ${cell(c.id)}: ${cell(c.check)}; scope ${cell(c.scope)}; reviewer ${cell(c.reviewer)}; date ${cell(c.date)}; status **${c.status}**; notes ${cell(c.notes)}`) : ['No manual evidence recorded.']),

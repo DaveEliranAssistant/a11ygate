@@ -445,6 +445,11 @@
       "type": "boolean",
       "x-cli": ["--no-screenshots"]
     },
+    "noWeakTextWarning": {
+      "description": "ci/Action: turn off the advisory 'Weak accessible text' section (placeholder or generic accessible names). The section never changes the verdict, exit code or counts. Default false (section on).",
+      "type": "boolean",
+      "x-cli": ["--no-weak-text-warning"]
+    },
     "redact": {
       "type": "object",
       "additionalProperties": false,

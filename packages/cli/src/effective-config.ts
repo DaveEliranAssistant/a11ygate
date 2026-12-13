@@ -19,6 +19,7 @@ export const CONFIG_WIRING: Record<string, Wiring> = {
   changedSince: { flag: '--changed-since', commands: scan, default: null },
   screenshots: { flag: '--screenshots', commands: scan, default: false },
   noScreenshots: { flag: '--no-screenshots', commands: scan, default: false },
+  noWeakTextWarning: { flag: '--no-weak-text-warning', commands: ['ci'], default: false, reason: 'Advisory section only; never changes the verdict, exit code or counts.' },
   'redact.selectors': { flag: '--redact-selector', commands: scan, default: [] },
   keyboard: { flag: '--keyboard', commands: scan, default: false },
   keyboardBudget: { flag: '--keyboard-budget', commands: scan, default: 100 },
@@ -154,7 +155,7 @@ export function loadEffectiveConfig(command: ConfigCommand, argv: readonly strin
     else if (schema.type === 'boolean' && key !== 'modelFixes') text ??= 'true';
     else if (text === undefined) text = argv[++i];
     if (text === undefined) throw new Error(`${name} needs a value.`);
-    if (['screenshots', 'noScreenshots', 'ignoreRobots', 'autoInteractions', 'keyboard'].includes(key) && token.includes('=')) throw new Error(`${name} takes no value.`);
+    if (['screenshots', 'noScreenshots', 'noWeakTextWarning', 'ignoreRobots', 'autoInteractions', 'keyboard'].includes(key) && token.includes('=')) throw new Error(`${name} takes no value.`);
     let value = key === 'interactions' ? (() => {
       const inline = /^[\[{]/.test(text.trim());
       const source = inline ? '--interactions' : text;
