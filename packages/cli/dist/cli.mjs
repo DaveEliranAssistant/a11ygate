@@ -1533,7 +1533,7 @@ function check(scope, f, html) {
   return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
 }
 function exactSelector(selector) {
-  return String(selector).replace(/\s+/g, " ").replace(/\s*([>+~])\s*/g, " $1 ").trim();
+  return String(selector);
 }
 function clip(value, max) {
   return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
