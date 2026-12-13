@@ -128,6 +128,12 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
     // Round 2: role="img" does not take its name from contents (Chromium: "Office floor plan").
     ['<div role="img" title="Office floor plan">icon</div>', 'Office floor plan', 'title'],
     ['<span role="link" tabindex="0">read more</span>', 'read more', 'text'],
+    // Round 3: only the SVG's own (direct child) <title> names it; nested and commented titles do not.
+    ['<svg id="t" role="img" title="Office floor plan"><g><title>image</title></g></svg>', 'Office floor plan', 'title'],
+    ['<svg role="img" title="Office floor plan"><defs><title>icon</title></defs><path d=""/></svg>', 'Office floor plan', 'title'],
+    ['<svg role="img" title="Office floor plan"><!-- <title>image</title> --><path d=""></path></svg>', 'Office floor plan', 'title'],
+    ['<svg role="img"><g><title>Bar chart</title></g><title>graphic</title></svg>', 'graphic', 'svg title'],
+    ['<svg role="img"><!-- old: <title>Quarterly sales</title> --><title>image</title><path d=""/></svg>', 'image', 'svg title'],
   ])('%s → %j', (html, text, source) => {
     expect(accessibleTextFromHtml(html)).toMatchObject({ text, source });
   });
@@ -144,6 +150,10 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
     '<div role="img">icon</div>', '<span role="img"><b>image</b></span>', '<div role="progressbar">loading</div>',
     '<button role="img">icon</button>', '<a href="/x"><b>here</a>', '<a href="/x">here < there</a>',
     '<button><svg><title>icon</title></svg></button>', '<a href="/x"><span title="Pricing">here</span></a>',
+    // Round 3: an SVG with only nested titles has no name in the snippet; several own titles or broken markup is unsure.
+    '<svg id="t" role="img"><g><title>image</title></g></svg>', '<svg role="img"><defs><title>icon</title></defs></svg>',
+    '<svg role="img"><!-- <title>image</title> --></svg>', '<svg role="img"><title lang="en">image</title><title lang="he">תמונה</title></svg>',
+    '<svg role="img"><g><title>image</title></svg>', '<svg role="img"><title><![CDATA[image]]></title></svg>',
     // Form fields: an external <label> may name them, so title/text are not trusted.
     '<input type="text" title="button">', '<select title="Input"><option>Input</option></select>', '<textarea title="test"></textarea>',
   ])('returns null when the name cannot be read: %s', (html) => {
@@ -181,6 +191,34 @@ describe('collectWeakText', () => {
     const same = [{ ruleId: 'image-alt', url: 'https://shop.test/p?tab=2', selector: 'img', html: '<img alt="image">' }];
     expect(collectWeakText({ reported: [], fixed, passes: other, fingerprintOf: gateFingerprint })).toEqual([]);
     expect(collectWeakText({ reported: [], fixed, passes: same, fingerprintOf: gateFingerprint })).toHaveLength(1);
+  });
+
+  it('repeated controls: never shows a sibling\'s name for a fixed finding, whatever the pass order (round 3, finding 1)', () => {
+    const url = 'https://shop.test/cart';
+    const first = '.card:nth-child(1) button';
+    const second = '.card:nth-child(2) button';
+    // Both positions share one gate fingerprint; that is why fingerprint-only matching was unsafe.
+    expect(gateFingerprint('button-name', first, url)).toBe(gateFingerprint('button-name', second, url));
+    const fixedAt = (selector: string) => [f({ ruleId: 'button-name', url, path: '/cart', selector, fingerprint: gateFingerprint('button-name', selector, url), html: '<button></button>' })];
+    const strong = { ruleId: 'button-name', url, selector: first, html: '<button>Checkout</button>' };
+    const weak = { ruleId: 'button-name', url, selector: second, html: '<button>button</button>' };
+    for (const passes of [[weak, strong], [strong, weak]]) {
+      // The first card was fixed with a real name: no warning, even though a weak sibling passes too.
+      expect(collectWeakText({ reported: [], fixed: fixedAt(first), passes, fingerprintOf: gateFingerprint })).toEqual([]);
+      // The second card was fixed with "button": the warning names that card, not the first one.
+      const warnings = collectWeakText({ reported: [], fixed: fixedAt(second), passes, fingerprintOf: gateFingerprint });
+      expect(warnings.map((w) => [w.selector, w.text])).toEqual([[second, 'button']]);
+    }
+    // Stored scan evidence keeps only weak names, so the strong pass can be missing: still no attribution.
+    expect(collectWeakText({ reported: [], fixed: fixedAt(first), passes: [weak], fingerprintOf: gateFingerprint })).toEqual([]);
+    // Generated ids are dropped from fingerprints as well; a different id is a different element here.
+    const fixedId = [f({ ruleId: 'button-name', url, path: '/cart', selector: '#react-1a2b3c button', fingerprint: gateFingerprint('button-name', '#react-1a2b3c button', url), html: '<button></button>' })];
+    expect(collectWeakText({ reported: [], fixed: fixedId, passes: [{ ...weak, selector: '#react-9f8e7d button' }], fingerprintOf: gateFingerprint })).toEqual([]);
+    // A different combinator is a different selector; extra whitespace around the same combinators is not.
+    expect(collectWeakText({ reported: [], fixed: fixedAt('.card:nth-child(2)>button'), passes: [weak], fingerprintOf: gateFingerprint })).toHaveLength(0);
+    expect(collectWeakText({ reported: [], fixed: fixedAt('.list >  .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(1);
+    // One selector with two different snippets (two documents disagree): ambiguous, so nothing is shown.
+    expect(collectWeakText({ reported: [], fixed: fixedAt(second), passes: [weak, { ...weak, html: '<button>Remove item</button>' }], fingerprintOf: gateFingerprint })).toEqual([]);
   });
 
   it('reads name-rule passes leniently from single, array and envelope documents', () => {

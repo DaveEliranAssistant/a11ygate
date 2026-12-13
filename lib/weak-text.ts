@@ -264,6 +264,43 @@ function visibleText(inner: string): { text: string; fromImgAlt: boolean } | nul
   return { text: all, fromImgAlt: !!all && !normalizeName(withoutAlt.join(' ')) };
 }
 
+/**
+ * The markup inside the SVG's own <title>: the first <title> that is a direct child of the root <svg>.
+ * Titles inside <g>, <defs>, <symbol> or other descendants name those descendants, and commented-out titles
+ * name nothing, so both are ignored. undefined: no direct <title>; null: unsure (unbalanced or unexpected
+ * markup, CDATA, or several direct titles, which SVG allows for different languages).
+ */
+function svgOwnTitle(inner: string): string | null | undefined {
+  const token = /<!--[\s\S]*?-->|<\/([a-z][\w:-]*)\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</gi;
+  const stack: string[] = [];
+  let titleStart = -1;
+  let found: string | undefined;
+  for (const m of inner.matchAll(token)) {
+    const [whole, endTag, startTag, rest] = m;
+    if (whole.startsWith('<!--')) continue;
+    if (endTag !== undefined) {
+      const tag = endTag.toLowerCase();
+      if (stack.pop() !== tag) return null;
+      if (tag === 'title' && stack.length === 0 && titleStart >= 0) {
+        if (found !== undefined) return null;
+        found = inner.slice(titleStart, m.index);
+        titleStart = -1;
+      }
+      continue;
+    }
+    if (startTag !== undefined) {
+      const tag = startTag.toLowerCase();
+      if (/\/\s*$/.test(rest ?? '')) continue; // self-closed, as SVG allows
+      if (tag === 'title' && stack.length === 0) titleStart = m.index + whole.length;
+      stack.push(tag);
+      continue;
+    }
+    if (whole === '<') return null; // a stray "<" or CDATA
+  }
+  if (stack.length) return null;
+  return found;
+}
+
 export type SnippetName = { text: string; tag: string; role?: string; src?: string; type?: string; kind?: ElementKind; source: string };
 
 /** Form fields take their name from a <label> elsewhere in the page, so only aria-label is trusted. */
@@ -313,9 +350,13 @@ export function accessibleTextFromHtml(html: string): SnippetName | null {
     if (closing < start[0].length) return null;
     const inner = source.slice(start[0].length, closing);
     if (tag === 'svg') {
-      const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
-      const titleText = title === undefined ? null : visibleText(title);
-      if (titleText?.text) return { ...base, text: titleText.text, source: 'svg title' };
+      const own = svgOwnTitle(inner);
+      if (own === null) return null;
+      if (own !== undefined) {
+        const titleText = visibleText(own);
+        if (titleText === null) return null;
+        if (titleText.text) return { ...base, text: titleText.text, source: 'svg title' };
+      }
     } else {
       const visible = visibleText(inner);
       if (visible === null) return null;
@@ -355,6 +396,11 @@ function check(scope: WeakTextWarning['scope'], f: { ruleId: string; url: string
   return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
 }
 
+/** Selector text compared verbatim apart from whitespace; no positional or generated part is removed. */
+function exactSelector(selector: string): string {
+  return String(selector).replace(/\s+/g, ' ').replace(/\s*([>+~])\s*/g, ' $1 ').trim();
+}
+
 function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
@@ -376,16 +422,23 @@ export function collectWeakText(input: {
     const w = check('reported', f, f.html);
     if (w) out.push(w);
   }
-  const passByFingerprint = new Map<string, PassNode>();
+  // A fixed finding is attributed to a pass node only with exact evidence: the same page state (the gate's
+  // fingerprint) AND the same selector text. Fingerprints drop positional and generated parts
+  // (`.card:nth-child(1) button` and `.card:nth-child(2) button` share one), and stored scan evidence keeps
+  // only weak names, so a fingerprint-only match could show a sibling's name. Ambiguous means no warning.
+  const passesByKey = new Map<string, Set<string>>();
   for (const p of input.passes) {
-    const key = input.fingerprintOf(p.ruleId, p.selector, p.url);
-    if (!passByFingerprint.has(key)) passByFingerprint.set(key, p);
+    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\u0000${exactSelector(p.selector)}`;
+    const snippets = passesByKey.get(key) ?? new Set<string>();
+    snippets.add(p.html);
+    passesByKey.set(key, snippets);
   }
   for (const f of input.fixed) {
     if (!RULES.has(f.ruleId)) continue;
-    const pass = passByFingerprint.get(f.fingerprint);
-    if (!pass) continue;
-    const w = check('fixed', f, pass.html);
+    const snippets = passesByKey.get(`${f.fingerprint}\u0000${exactSelector(f.selector)}`);
+    // Missing, or one selector with different markup (two documents for one state disagree): stay quiet.
+    if (!snippets || snippets.size !== 1) continue;
+    const w = check('fixed', f, [...snippets][0]!);
     if (w) out.push(w);
   }
   return out.sort((a, b) => a.path.localeCompare(b.path) || a.ruleId.localeCompare(b.ruleId) || a.selector.localeCompare(b.selector) || a.scope.localeCompare(b.scope));

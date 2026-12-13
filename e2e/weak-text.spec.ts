@@ -56,10 +56,16 @@ test.describe('weak accessible text advisory from a real scan', () => {
     const offJson = JSON.parse(off.stdout);
     expect(onJson.verdict).toBe(offJson.verdict);
     expect(onJson.counts).toEqual(offJson.counts);
-    expect(onJson.counts.fixed).toBeGreaterThanOrEqual(5);
+    expect(onJson.counts.fixed).toBeGreaterThanOrEqual(6);
+    // Round 3: the SVG fixed with a root title attribute is a real svg-img-alt fix; its nested <g><title>image
+    // is not the SVG's name, so it is not flagged.
+    const before = JSON.parse(await readFile(path.join(dir, 'before', 'a11ygate-scan.json'), 'utf8'));
+    expect(JSON.stringify(before.results[0].violations.find((v: { id: string }) => v.id === 'svg-img-alt')?.nodes ?? [])).toContain('#t');
+    expect(scan.results[0].violations.some((v: { id: string }) => v.id === 'svg-img-alt')).toBe(false);
     expect(offJson).not.toHaveProperty('weakText');
     const flagged = onJson.weakText.warnings.map((w: { ruleId: string; text: string }) => `${w.ruleId}:${w.text}`).sort();
     expect(flagged).toEqual(['image-alt:image', 'link-name:click here']);
+    expect(onJson.weakText.warnings.some((w: { ruleId: string }) => w.ruleId === 'svg-img-alt')).toBe(false);
 
     const md = await runCli(['ci', '--current', 'after/a11ygate-scan.json', '--baseline', 'before/a11ygate-scan.json'], dir);
     expect(md.stdout).toContain('## Weak accessible text (advisory)');
@@ -67,12 +73,13 @@ test.describe('weak accessible text advisory from a real scan', () => {
   });
 
   // Round 2: the snippet reader agrees with Chromium's computed name for markup a regex used to misread.
-  test('snippet reader matches Chromium names for quoted attribute text and role="img" with title', async ({ page }) => {
+  test('snippet reader matches Chromium names for quoted attribute text, role="img" with title and an SVG with a nested title', async ({ page }) => {
     const server = await serveFixture(path.join(fixtures, 'after'));
     try {
       await page.goto(`${server.origin}/`);
-      for (const [selector, role, name] of [['button.save', 'button', 'Save document More'], ['div.plan', 'img', 'Office floor plan']] as const) {
-        await expect(page.getByRole(role, { name, exact: true })).toHaveCount(1);
+      for (const [selector, role, name] of [['button.save', 'button', 'Save document More'], ['div.plan', 'img', 'Office floor plan'], ['svg#t', 'img', 'Office floor plan']] as const) {
+        await expect(page.locator(selector)).toHaveRole(role);
+        await expect(page.locator(selector)).toHaveAccessibleName(name);
         const html = await page.locator(selector).evaluate((el) => el.outerHTML);
         const read = accessibleTextFromHtml(html);
         expect(read?.text).toBe(name);
