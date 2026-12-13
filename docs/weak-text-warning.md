@@ -26,8 +26,12 @@ Only axe rules about missing names are in scope: `image-alt`, `input-image-alt`,
 1. **Reported elements**: new and still-open findings for those rules. The name is read from the
    finding's HTML snippet. Usually there is no name here, because axe reports these elements for having none.
 2. **Elements whose finding disappeared**: a baseline finding that is now reported as fixed. The same element
-   (the same A11yGate fingerprint: rule, normalised selector and page) is looked up in the current axe JSON's
-   `passes` array, and its new name is checked. axe-core and `@axe-core/playwright` include `passes` by
+   is looked up in the current axe JSON's `passes` array, and its new name is checked. "The same element"
+   needs exact evidence: the same rule and page state (query and hash included) **and the same selector text**
+   (only whitespace is normalised). The gate's fingerprint is not enough here, because it drops positional and
+   generated parts: `.card:nth-child(1) button` and `.card:nth-child(2) button` share one fingerprint, and
+   matching on it could show a sibling's name for the element that was fixed. When there is no exact match,
+   or two documents give the same selector different markup, nothing is shown. axe-core and `@axe-core/playwright` include `passes` by
    default. `a11ygate scan` keeps a small, optional copy of name-rule `passes` in its JSON report
    (`results[].passes`), so `a11ygate ci --current a11ygate-scan.json --baseline <older a11ygate-scan.json>`
    works too. Only pass nodes whose name this checker would flag are kept (strong names are never stored),
@@ -38,7 +42,10 @@ Only axe rules about missing names are in scope: `image-alt`, `input-image-alt`,
    If your current JSON has no `passes` (for example, you removed it to save space), this part is skipped.
 
 The name is read from the snippet in this order: `aria-label`, `alt` (img, area, input type=image),
-`value` (input buttons), the `<title>` of an `<svg>`, the visible text (including the `alt` of inner images,
+`value` (input buttons), the SVG's own `<title>` (the first `<title>` that is a direct child of the root
+`<svg>`; titles inside `<g>`, `<defs>` or other descendants, and commented-out titles, do not name the SVG and
+are ignored; several direct titles, as used for languages, or unbalanced SVG markup make the reader skip the
+snippet), the visible text (including the `alt` of inner images,
 skipping `aria-hidden="true"` content), then `title`. Visible text is only used when the element's role takes
 its name from its contents (links, buttons, `summary`, and ARIA roles such as `link`, `button`, `tab`,
 `menuitem`, `option`, `treeitem`): `<div role="img" title="Office floor plan">icon</div>` is read as
@@ -118,7 +125,9 @@ variable for this switch.
   read. Snippets with hidden or nested-name content, and cut-off visible text, are skipped, so some weak
   names are missed.
 - Elements whose finding disappeared are checked only when the current axe JSON contains `passes`, and only
-  when the element keeps the same fingerprint. Hiding or removing an element is not judged here.
+  when the current pass has exactly the same selector as the baseline finding. If axe picks a different
+  selector after the fix (for example, a generated id changed, or the element moved), the fixed element is not
+  checked. Hiding or removing an element is not judged here.
 - Scan JSON evidence is bounded: past 100 potentially weak names on one page (in axe's order), later ones on
   that page are not kept; snippets or selectors over 300 characters are not kept; and on very large scans
   whose JSON would pass 8 MB, the evidence is dropped entirely. In those cases some fixed elements with weak

@@ -46,7 +46,7 @@ The Demo Shop fixtures exit **1** with **2 new, 3 fixed, 5 still open**, and ver
 | `-c, --current <file>` | Current axe JSON. Repeat for several files. |
 | `-b, --baseline <file>` | Baseline axe JSON. Repeatable. Omit to treat every current finding as new. |
 | `-t, --threshold <impact>` | `minor`, `moderate`, `serious` (default), or `critical`. |
-| `-m, --markdown <file>` | Also write the Markdown summary to a file. It is always printed. |
+| `-m, --markdown <file>` | Also write the Markdown summary to a file. A summary is always printed; with `--markdown`, the printed copy omits the [weak accessible text advisory](../../docs/weak-text-warning.md), which is in the file (and in `--out-dir`'s `a11ygate.md`). |
 | `-j, --json <file>` | Write the JSON result. Use `-` to print JSON instead of Markdown. |
 | `--update-baseline <file>` | Write the current results as a baseline file. The exit code is still the gate. |
 | `--format <fmt>` | `junit`, `sarif`, `json`, `md`, or `gitlab-codequality`. Repeat the flag or comma-separate to write several. Requires `--out-dir`. Does not change the exit code. |
