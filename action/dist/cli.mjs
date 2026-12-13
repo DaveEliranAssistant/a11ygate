@@ -1532,11 +1532,41 @@ function check(scope, f, html) {
   if (!kind) return null;
   return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
 }
-function exactSelector(selector) {
-  return String(selector);
+function targetKey(target) {
+  if (!Array.isArray(target) || target.length === 0) return null;
+  const parts = [];
+  for (const part of target) {
+    if (typeof part === "string" && part.trim()) {
+      parts.push(part);
+      continue;
+    }
+    if (Array.isArray(part) && part.length > 0 && part.every((p) => typeof p === "string" && p.trim())) {
+      parts.push(part.length === 1 ? part[0] : [...part]);
+      continue;
+    }
+    return null;
+  }
+  return JSON.stringify(parts);
+}
+function flatSelector(target) {
+  return target.map((part) => Array.isArray(part) ? part.join(" ") : part).join(" ");
+}
+function nodeTargetKey(result, node) {
+  if (!Array.isArray(node.target)) return null;
+  if (node.axeTarget !== void 0) {
+    const key = targetKey(node.axeTarget);
+    if (!key || !Array.isArray(node.axeTarget) || targetKey(node.target) === null || flatSelector(node.axeTarget) !== flatSelector(node.target)) return null;
+    return key;
+  }
+  const flattenedByScan = isRecord2(result.scanConfig) && result.scanConfig.source === "a11ygate scan";
+  if (flattenedByScan && result.nestedTargets !== true) return null;
+  return targetKey(node.target);
 }
 function clip(value, max) {
   return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
+}
+function indexKey(ruleId, url, selector) {
+  return `${ruleId}\0${url}\0${selector}`;
 }
 function collectWeakText(input) {
   const out = [];
@@ -1547,14 +1577,19 @@ function collectWeakText(input) {
   }
   const passesByKey = /* @__PURE__ */ new Map();
   for (const p of input.passes) {
-    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\0${exactSelector(p.selector)}`;
+    if (p.target === null) continue;
+    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\0${p.target}`;
     const snippets = passesByKey.get(key) ?? /* @__PURE__ */ new Set();
     snippets.add(p.html);
     passesByKey.set(key, snippets);
   }
   for (const f of input.fixed) {
     if (!RULES.has(f.ruleId)) continue;
-    const snippets = passesByKey.get(`${f.fingerprint}\0${exactSelector(f.selector)}`);
+    const targets = input.baselineTargets.get(indexKey(f.ruleId, f.url, f.selector));
+    if (!targets || targets.size !== 1) continue;
+    const target = [...targets][0];
+    if (target === null || target === void 0) continue;
+    const snippets = passesByKey.get(`${f.fingerprint}\0${target}`);
     if (!snippets || snippets.size !== 1) continue;
     const w = check("fixed", f, [...snippets][0]);
     if (w) out.push(w);
@@ -1564,8 +1599,7 @@ function collectWeakText(input) {
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function namePassNodes(documents) {
-  const out = [];
+function eachResult(documents, visit) {
   for (const document4 of documents) {
     let parsed;
     try {
@@ -1575,18 +1609,41 @@ function namePassNodes(documents) {
     }
     if (isRecord2(parsed) && !Array.isArray(parsed.violations) && Array.isArray(parsed.results)) parsed = parsed.results;
     for (const result of Array.isArray(parsed) ? parsed : [parsed]) {
-      if (!isRecord2(result) || typeof result.url !== "string" || !Array.isArray(result.passes)) continue;
-      for (const rule of result.passes) {
-        if (!isRecord2(rule) || typeof rule.id !== "string" || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
-        for (const node of rule.nodes) {
-          if (!isRecord2(node) || typeof node.html !== "string" || !Array.isArray(node.target)) continue;
-          const parts = node.target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
-          if (!parts.length || parts.some((part) => !part.trim())) continue;
-          out.push({ ruleId: rule.id, url: result.url, selector: parts.join(" "), html: node.html });
-        }
-      }
+      if (isRecord2(result) && typeof result.url === "string") visit(result);
     }
   }
+}
+function eachNameNode(result, list, visit) {
+  if (!Array.isArray(list)) return;
+  for (const rule of list) {
+    if (!isRecord2(rule) || typeof rule.id !== "string" || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
+    for (const node of rule.nodes) {
+      if (!isRecord2(node) || typeof node.html !== "string" || !Array.isArray(node.target)) continue;
+      const parts = node.target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
+      if (!parts.length || parts.some((part) => !part.trim())) continue;
+      visit(rule.id, node, parts.join(" "));
+    }
+  }
+}
+function namePassNodes(documents) {
+  const out = [];
+  eachResult(documents, (result) => {
+    eachNameNode(result, result.passes, (ruleId, node, selector) => {
+      out.push({ ruleId, url: result.url, selector, target: nodeTargetKey(result, node), html: node.html });
+    });
+  });
+  return out;
+}
+function violationTargets(documents) {
+  const out = /* @__PURE__ */ new Map();
+  eachResult(documents, (result) => {
+    eachNameNode(result, result.violations, (ruleId, node, selector) => {
+      const key = indexKey(ruleId, result.url, selector);
+      const targets = out.get(key) ?? /* @__PURE__ */ new Set();
+      targets.add(nodeTargetKey(result, node));
+      out.set(key, targets);
+    });
+  });
   return out;
 }
 
@@ -5610,7 +5667,7 @@ function namePassEvidence(passes) {
       const parts = target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
       if (!parts.length || parts.some((part) => !part.trim()) || parts.join(" ").length > NAME_PASS_MAX_SELECTOR) continue;
       if (!weakSnippet(html)) continue;
-      kept.push({ target: parts, html });
+      kept.push({ target: parts, ...nestedTarget(target), html });
       budget -= 1;
     }
     if (kept.length) out.push({ id, nodes: kept });
@@ -5630,6 +5687,11 @@ function fitNamePassEvidence(report, json, maxBytes) {
   return { report: stripped, json: `${JSON.stringify(stripped, null, 2)}
 `, stripped: true };
 }
+function nestedTarget(target) {
+  if (!target.some((part) => Array.isArray(part) && part.length > 1)) return {};
+  if (!target.every((part) => typeof part === "string" || Array.isArray(part) && part.every((p) => typeof p === "string"))) return {};
+  return { axeTarget: target.map((part) => Array.isArray(part) ? part.length === 1 ? part[0] : [...part] : part) };
+}
 function flattenTarget(target) {
   return target.map((part) => Array.isArray(part) ? part.map(String).join(" ") : String(part)).filter((s) => s.trim().length > 0);
 }
@@ -5640,7 +5702,7 @@ function toAxeResults(url, axe, userAgent) {
     tags: [...v.tags],
     help: v.help || v.id,
     helpUrl: v.helpUrl || `https://dequeuniversity.com/rules/axe/${v.id}`,
-    nodes: v.nodes.map((n) => ({ target: flattenTarget(n.target), html: n.html, ...n.impact !== void 0 ? { impact: isImpact(n.impact) ? n.impact : null } : {} })).filter((n) => n.target.length > 0)
+    nodes: v.nodes.map((n) => ({ target: flattenTarget(n.target), ...nestedTarget(n.target), html: n.html, ...n.impact !== void 0 ? { impact: isImpact(n.impact) ? n.impact : null } : {} })).filter((n) => n.target.length > 0)
   })).filter((v) => v.nodes.length > 0);
   return {
     url,
@@ -5651,6 +5713,7 @@ function toAxeResults(url, axe, userAgent) {
     scanConfig: { source: "a11ygate scan", readOnly: true, browser: "chromium", userAgent },
     ...axe.testEnvironment && typeof axe.testEnvironment === "object" ? { testEnvironment: axe.testEnvironment } : {},
     scanStatus: "complete",
+    nestedTargets: true,
     ...withNamePasses(axe.passes)
   };
 }
@@ -13394,12 +13457,13 @@ function reportJson(input) {
   )}
 `;
 }
-function advisoryWeakText(diff, documents) {
+function advisoryWeakText(diff, documents, baselineDocuments = []) {
   try {
     return collectWeakText({
       reported: [...diff.newFindings, ...diff.stillOpen],
       fixed: diff.fixedFindings,
       passes: namePassNodes(documents),
+      baselineTargets: violationTargets(baselineDocuments),
       fingerprintOf: gateFingerprint
     });
   } catch {
@@ -13516,6 +13580,7 @@ ${debugDetail(error)}`);
   }
   let baselineResults = null;
   let baselineSynthetic = false;
+  let baselineDocuments = [];
   if (options.baseline.length > 0) {
     const baselineRead = await readDocuments(options.baseline, cwd);
     if (!baselineRead.ok) {
@@ -13523,6 +13588,7 @@ ${debugDetail(error)}`);
 `);
       return 2;
     }
+    baselineDocuments = baselineRead.documents;
     const baseline = parseAxeDocuments(baselineRead.documents);
     if (!baseline.ok) {
       stderr(`${baseline.error}
@@ -13552,7 +13618,7 @@ ${debugDetail(error)}`);
   const diff = compareScans(current.results, baselineResults);
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === "INCOMPLETE" ? "Missing, failed or materially incomparable scan coverage prevents a regression PASS." : verdictReason(diff.newFindings, options.threshold);
-  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents);
+  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents, baselineDocuments);
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();
