@@ -60,6 +60,49 @@ describe('weakTextReason (checker)', () => {
     expect(weakTextReason('A', { tag: 'a' })).toBeNull();
   });
 
+  it('only flags a word that names an element kind on that kind of element (context)', () => {
+    // Purpose labels on other kinds of control are not flagged.
+    expect(weakTextReason('Photo', { tag: 'button' })).toBeNull();
+    expect(weakTextReason('Image', { tag: 'button' })).toBeNull();
+    expect(weakTextReason('Link', { tag: 'button' })).toBeNull();
+    expect(weakTextReason('Link', { tag: 'span', role: 'button' })).toBeNull();
+    expect(weakTextReason('Input', { tag: 'select' })).toBeNull();
+    expect(weakTextReason('Button', { tag: 'a' })).toBeNull();
+    // The same words on their own kind are flagged.
+    expect(weakTextReason('Photo', { tag: 'img' })).toBe('generic');
+    expect(weakTextReason('icon', { tag: 'svg', role: 'img' })).toBe('generic');
+    expect(weakTextReason('logo', { tag: 'a', kind: 'image' })).toBe('generic');
+    expect(weakTextReason('hyperlink', { tag: 'a' })).toBe('generic');
+    expect(weakTextReason('btn', { tag: 'input', type: 'submit' })).toBe('generic');
+    expect(weakTextReason('photo', { tag: 'input', type: 'image' })).toBe('generic');
+    expect(weakTextReason('text field', { tag: 'div', role: 'textbox' })).toBe('generic');
+    // Words that are weak on any element.
+    expect(weakTextReason('spacer', { tag: 'button' })).toBe('generic');
+    expect(weakTextReason('alt text', { tag: 'a' })).toBe('generic');
+  });
+
+  it('matches the image file name only for machine-made stems, and phrase patterns as phrases', () => {
+    expect(weakTextReason('Café', { tag: 'img', src: '/img/caf%C3%A9.jpg' })).toBeNull();
+    expect(weakTextReason('תל אביב', { tag: 'img', src: '/img/%D7%AA%D7%9C%20%D7%90%D7%91%D7%99%D7%91.jpg' })).toBeNull();
+    expect(weakTextReason('team', { tag: 'img', src: '/img/team.png' })).toBeNull();
+    expect(weakTextReason('team-2026', { tag: 'img', src: '/img/team-2026.png' })).toBe('file-name');
+    expect(weakTextReason('team.png', { tag: 'img', src: '/img/team.png' })).toBe('file-name');
+    expect(weakTextReason('Lorem Ipsum generator')).toBeNull();
+    expect(weakTextReason('About lorem ipsum')).toBeNull();
+    expect(weakTextReason('Lorem ipsum')).toBe('placeholder');
+    expect(weakTextReason('Lorem ipsum dolor sit amet')).toBe('placeholder');
+  });
+
+  it('never reads Object.prototype for tag, role or entity names', () => {
+    for (const tag of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(() => weakTextReason('image', { tag, role: tag })).not.toThrow();
+      expect(weakTextReason('Add to cart', { tag, role: tag })).toBeNull();
+    }
+    expect(() => accessibleTextFromHtml('<constructor role="img">image</constructor>')).not.toThrow();
+    expect(accessibleTextFromHtml('<a href="/x">&constructor;&toString;</a>')).toMatchObject({ text: '&constructor;&toString;' });
+    expect(accessibleTextFromHtml('<a constructor="1" href="/x">Pricing</a>')).toMatchObject({ text: 'Pricing' });
+  });
+
   it('is deterministic and pure', () => {
     const inputs = ['image', 'Search', 'click here', 'חיפוש', '...'];
     expect(inputs.map((t) => weakTextReason(t))).toEqual(inputs.map((t) => weakTextReason(t)));
@@ -71,7 +114,7 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
     ['<img src="a.png" alt="image">', 'image', 'alt'],
     ['<img src="a.png" aria-label="Team photo" alt="x">', 'Team photo', 'aria-label'],
     ['<a href="/p">click <b>here</b></a>', 'click here', 'text'],
-    ['<a href="/p"><img src="i.png" alt="link"></a>', 'link', 'text'],
+    ['<a href="/p"><img src="i.png" alt="link"></a>', 'link', 'img alt'],
     ['<button><svg aria-hidden="true"><title>icon</title></svg>Add to cart</button>', 'Add to cart', 'text'],
     ['<input type="submit" value="button">', 'button', 'value'],
     ['<input type="image" src="go.png" alt="go.png">', 'go.png', 'alt'],
@@ -86,6 +129,13 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
   it.each([
     '<img src="a.png">', '<img src="a.png" alt="">', '<a href="/x" aria-labelledby="t1">here</a>', '<html lang="en">',
     '<a href="/x">this text is cut off because axe trunc', 'not html', '<input type="text">', '<button></button>',
+    // Nested names and hidden content a regex cannot resolve (the accessible name would differ).
+    '<button>Click here<img aria-label="for pricing"></button>', '<button>More<span hidden> products</span></button>',
+    '<a href="/x">Read more<span class="sr-only"> about pricing</span></a>', '<a href="/x">More<span style="display:none">x</span></a>',
+    '<button>Click here<span role="img" aria-label="cart">🛒</span></button>', '<button>Click here <input value="x"></button>',
+    '<a href="/x">More<span aria-hidden="false">x</span></a>',
+    // Form fields: an external <label> may name them, so title/text are not trusted.
+    '<input type="text" title="button">', '<select title="Input"><option>Input</option></select>', '<textarea title="test"></textarea>',
   ])('returns null when the name cannot be read: %s', (html) => {
     expect(accessibleTextFromHtml(html)).toBeNull();
   });
@@ -140,6 +190,12 @@ describe('collectWeakText', () => {
       'https://a.test/ img.a', 'https://a.test/ #host img.b', 'https://b.test/ img.a', 'https://b.test/ #host img.b',
       'https://c.test/ img.a', 'https://c.test/ #host img.b',
     ]);
+    // Odd targets are skipped without coercion (no throw on objects with a null toString).
+    const odd = namePassNodes([{ text: JSON.stringify({ url: 'https://e.test/', violations: [], passes: [{ id: 'image-alt', nodes: [
+      { target: [[{ toString: null }]], html: '<img alt="image">' }, { target: [{ toString: null }], html: '<img alt="image">' },
+      { target: [42], html: '<img alt="image">' }, { target: ['img.ok'], html: '<img alt="image">' },
+    ] }] }) }]);
+    expect(odd.map((n) => n.selector)).toEqual(['img.ok']);
     expect(WEAK_TEXT_RULES).toContain('image-alt');
     expect(WEAK_TEXT_RULES).not.toContain('color-contrast');
   });
@@ -206,8 +262,11 @@ describe('CLI gate integration and invariance', () => {
     expect(r.markdown).toContain('- **image-alt** on `http://127.0.0.1:4173/products` — `img.hero` — finding no longer reported; current name (alt) is "image"');
     expect(r.markdown).toContain('- **link-name** on `http://127.0.0.1:4173/products` — `a.pricing` — finding no longer reported; current name (text) is "click here"');
     expect(r.markdown).not.toContain('Add to cart');
-    expect(r.stdout).toBe(r.markdown);
-    expect(r.json.weakText.advisory).toBe(true);
+    // stdout carries the summary without the advisory section when --markdown writes it to a file.
+    expect(r.stdout).toBe(r.markdown.replace(/## Weak accessible text \(advisory\)\n[\s\S]*?\n\n(?=## Manual evidence)/, ''));
+    expect(r.stdout).not.toContain('Weak accessible text');
+    expect(r.json.weakText).toMatchObject({ advisory: true, total: 2 });
+    expect(r.json.weakText).not.toHaveProperty('omitted');
     expect(r.json.weakText.warnings.map((w: { ruleId: string; kind: string }) => `${w.ruleId}:${w.kind}`)).toEqual(['image-alt:element-type', 'link-name:vague-link']);
   });
 
@@ -218,6 +277,7 @@ describe('CLI gate integration and invariance', () => {
       expect(r.markdown).not.toContain('Weak accessible text');
       expect(r.json).not.toHaveProperty('weakText');
       expect(r.code).toBe(withWarnings.code);
+      expect(r.stdout).toBe(withWarnings.stdout);
       const { weakText: _w, ...rest } = withWarnings.json;
       void _w;
       expect(r.json).toEqual(rest);
@@ -253,9 +313,11 @@ describe('CLI gate integration and invariance', () => {
     expect(on.json.counts).toEqual({ new: 1, fixed: 3, stillOpen: 1 });
   });
 
-  it('can be disabled from .a11ygate.yml and the environment, following config precedence', async () => {
+  it('can be disabled from .a11ygate.yml and the flag only (no environment variable)', async () => {
     expect((await gate('current.json', [], { yaml: 'noWeakTextWarning: true\n' })).markdown).not.toContain('Weak accessible text');
-    expect((await gate('current.json', [], { env: { A11YGATE_NO_WEAK_TEXT_WARNING: 'true' } })).markdown).not.toContain('Weak accessible text');
+    // There is deliberately no environment variable for this switch.
+    expect((await gate('current.json', [], { env: { A11YGATE_NO_WEAK_TEXT_WARNING: 'true' } })).markdown).toContain(HEADING);
+    expect(loadEffectiveConfig('ci', [], { repoConfig: null, env: env({ A11YGATE_NO_WEAK_TEXT_WARNING: 'true' }) }).sources.noWeakTextWarning).toBe('default');
     expect((await gate('current.json', [], { yaml: 'noWeakTextWarning: false\n' })).markdown).toContain(HEADING);
     const config = loadEffectiveConfig('ci', ['--current', 'c.json'], { repoConfig: 'noWeakTextWarning: true\n', env: {} });
     expect(config.sources.noWeakTextWarning).toBe('.a11ygate.yml');

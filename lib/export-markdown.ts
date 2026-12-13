@@ -3,7 +3,7 @@ import { formatStandards } from '@/lib/mapping';
 import { findingGuidance } from '@/lib/guidance';
 import type { ManualCheck } from '@/lib/manual-evidence';
 import type { DiffResult, Impact, Verdict } from '@/lib/types';
-import { WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
+import { WEAK_TEXT_MAX_ROWS, WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
 
 export type SummaryInput = {
   projectName: string;
@@ -34,11 +34,18 @@ function section(title: string, findings: DiffResult['all']): string[] {
   return [`## ${title}`, '', ...findings.map(findingLine), ''];
 }
 
-/** Advisory section; empty (no heading at all) when there are no warnings. */
+/**
+ * Advisory section; empty (no heading at all) when there are no warnings. At most WEAK_TEXT_MAX_ROWS rows
+ * are rendered so the section stays small; the count line is what the PR comment keeps if it must shorten.
+ */
 export function weakTextSection(warnings: readonly WeakTextWarning[] | undefined): string[] {
   if (!warnings?.length) return [];
+  const shown = warnings.slice(0, WEAK_TEXT_MAX_ROWS);
+  const omitted = warnings.length - shown.length;
   return ['## Weak accessible text (advisory)', '', WEAK_TEXT_NOTICE, '',
-    ...warnings.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` — \`${cell(w.selector.replace(/`/g, "'"))}\` — ${w.scope === 'fixed' ? 'finding no longer reported; current name' : 'reported element; name'} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    `Flagged accessible names: ${warnings.length}.`, '',
+    ...shown.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` — \`${cell(w.selector.replace(/`/g, "'"))}\` — ${w.scope === 'fixed' ? 'finding no longer reported; current name' : 'reported element; name'} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    ...(omitted > 0 ? [`- ${omitted} more not shown here; the JSON result (\`weakText\`) lists up to the first 200.`] : []),
     ''];
 }
 
