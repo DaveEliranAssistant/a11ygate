@@ -5,6 +5,11 @@ export type Impact = (typeof IMPACTS)[number];
 
 export type AxeNode = {
   target: string[];
+  /**
+   * Optional, advisory-only: the axe target with its shadow-DOM paths still nested, written by `a11ygate scan`
+   * only when `target` had to be flattened (see `nestedTargets`). Never read by parsing, the diff or the gate.
+   */
+  axeTarget?: (string | string[])[];
   html: string;
   impact?: Impact | null;
 };
@@ -35,7 +40,12 @@ export type AxeResults = {
    * Optional, advisory-only evidence: axe `passes` for name-type rules (bounded; see lib/scan/engines/axe.ts).
    * Read only by the weak accessible text advisory; never by parsing, the diff or the gate.
    */
-  passes?: { id: string; nodes: { target: string[]; html: string }[] }[];
+  passes?: { id: string; nodes: { target: string[]; axeTarget?: (string | string[])[]; html: string }[] }[];
+  /**
+   * Optional, advisory-only: set by `a11ygate scan` to say every node whose flat `target` lost a shadow-DOM
+   * path carries `axeTarget`. Lets the weak accessible text advisory tell frames from shadow roots.
+   */
+  nestedTargets?: true;
 };
 
 export type Finding = {

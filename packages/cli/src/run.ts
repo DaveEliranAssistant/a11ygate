@@ -29,7 +29,7 @@ import type { AxeResults, DiffedFinding, Impact, Verdict } from '@/lib/types';
 import { toJunit } from '@/lib/export-junit';
 import { toGitlabCodeQuality } from '@/lib/export-gitlab-codequality';
 import { toSarif } from '@/lib/export-sarif';
-import { collectWeakText, namePassNodes, WEAK_TEXT_MAX_JSON, WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
+import { collectWeakText, namePassNodes, violationTargets, WEAK_TEXT_MAX_JSON, WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
 import { formatFileName, formatReportFromGate } from '@/lib/report-formats';
 
 import { loadEffectiveConfig } from './effective-config';
@@ -182,12 +182,13 @@ function reportJson(input: {
  * Advisory weak-accessible-text warnings. Any error in this optional path (odd optional evidence in the
  * input, for example) yields no warnings instead of reaching the gate, so it can never change the exit code.
  */
-export function advisoryWeakText(diff: Pick<ReturnType<typeof compareScans>, 'newFindings' | 'stillOpen' | 'fixedFindings'>, documents: readonly { text: string }[]): WeakTextWarning[] {
+export function advisoryWeakText(diff: Pick<ReturnType<typeof compareScans>, 'newFindings' | 'stillOpen' | 'fixedFindings'>, documents: readonly { text: string }[], baselineDocuments: readonly { text: string }[] = []): WeakTextWarning[] {
   try {
     return collectWeakText({
       reported: [...diff.newFindings, ...diff.stillOpen],
       fixed: diff.fixedFindings,
       passes: namePassNodes(documents),
+      baselineTargets: violationTargets(baselineDocuments),
       fingerprintOf: gateFingerprint,
     });
   } catch {
@@ -306,12 +307,14 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
 
   let baselineResults: AxeResults[] | null = null;
   let baselineSynthetic = false;
+  let baselineDocuments: { text: string }[] = [];
   if (options.baseline.length > 0) {
     const baselineRead = await readDocuments(options.baseline, cwd);
     if (!baselineRead.ok) {
       stderr(`${baselineRead.error}\n`);
       return 2;
     }
+    baselineDocuments = baselineRead.documents;
     const baseline = parseAxeDocuments(baselineRead.documents);
     if (!baseline.ok) {
       stderr(`${baseline.error}\n`);
@@ -339,7 +342,7 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     ? 'Missing, failed or materially incomparable scan coverage prevents a regression PASS.'
     : verdictReason(diff.newFindings, options.threshold);
   // Advisory only (weak accessible text): computed after the verdict and never read by it.
-  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents);
+  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents, baselineDocuments);
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();

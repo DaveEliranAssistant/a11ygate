@@ -47,7 +47,7 @@ export function namePassEvidence(passes: unknown): NonNullable<AxeResults['passe
         : Array.isArray(part) && part.every((p) => typeof p === 'string') ? part.join(' ') : '');
       if (!parts.length || parts.some((part) => !part.trim()) || parts.join(' ').length > NAME_PASS_MAX_SELECTOR) continue;
       if (!weakSnippet(html)) continue;
-      kept.push({ target: parts, html });
+      kept.push({ target: parts, ...nestedTarget(target), html });
       budget -= 1;
     }
     if (kept.length) out.push({ id, nodes: kept });
@@ -71,6 +71,18 @@ export function fitNamePassEvidence<R extends { results?: readonly AxeResults[] 
   return { report: stripped, json: `${JSON.stringify(stripped, null, 2)}\n`, stripped: true };
 }
 
+/**
+ * `{ axeTarget }` when the axe target has a shadow-DOM path (a nested array of two or more strings) that the
+ * flat `target` joins into one string; `{}` otherwise. Keeps frame and shadow boundaries apart for the
+ * advisory: `["#host", "button"]` (inside iframe #host) and `[["#host", "button"]]` (inside #host's shadow
+ * root) both flatten to `#host button`. Advisory evidence only; the gate reads the flat `target`.
+ */
+function nestedTarget(target: readonly unknown[]): { axeTarget?: (string | string[])[] } {
+  if (!target.some((part) => Array.isArray(part) && part.length > 1)) return {};
+  if (!target.every((part) => typeof part === 'string' || (Array.isArray(part) && part.every((p) => typeof p === 'string')))) return {};
+  return { axeTarget: target.map((part) => Array.isArray(part) ? (part.length === 1 ? part[0] as string : [...part as string[]]) : part as string) };
+}
+
 function flattenTarget(target: readonly unknown[]): string[] {
   return target.map((part) => (Array.isArray(part) ? part.map(String).join(' ') : String(part))).filter((s) => s.trim().length > 0);
 }
@@ -84,7 +96,7 @@ export function toAxeResults(url: string, axe: AxeLike, userAgent: string): AxeR
       help: v.help || v.id,
       helpUrl: v.helpUrl || `https://dequeuniversity.com/rules/axe/${v.id}`,
       nodes: v.nodes
-        .map((n) => ({ target: flattenTarget(n.target), html: n.html, ...(n.impact !== undefined ? { impact: isImpact(n.impact) ? n.impact : null } : {}) }))
+        .map((n) => ({ target: flattenTarget(n.target), ...nestedTarget(n.target), html: n.html, ...(n.impact !== undefined ? { impact: isImpact(n.impact) ? n.impact : null } : {}) }))
         .filter((n) => n.target.length > 0),
     }))
     .filter((v) => v.nodes.length > 0);
@@ -97,6 +109,7 @@ export function toAxeResults(url: string, axe: AxeLike, userAgent: string): AxeR
     scanConfig: { source: 'a11ygate scan', readOnly: true, browser: 'chromium', userAgent },
     ...(axe.testEnvironment && typeof axe.testEnvironment === 'object' ? { testEnvironment: axe.testEnvironment as Record<string, unknown> } : {}),
     scanStatus: 'complete',
+    nestedTargets: true,
     ...withNamePasses(axe.passes),
   };
 }

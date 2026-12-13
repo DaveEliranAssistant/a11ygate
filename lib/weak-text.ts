@@ -386,7 +386,13 @@ export type WeakTextWarning = {
 };
 
 type FindingLike = { ruleId: string; url: string; path: string; selector: string; html: string; fingerprint: string };
-export type PassNode = { ruleId: string; url: string; selector: string; html: string };
+/**
+ * A current pass node. `target` is the node's structural identity (see targetKey), or null when the input does
+ * not record which parts of the selector cross a frame and which cross a shadow root; such nodes are never matched.
+ */
+export type PassNode = { ruleId: string; url: string; selector: string; target: string | null; html: string };
+/** Baseline violation nodes of name rules: `rule \0 url \0 flat selector` → the structural identities seen. */
+export type TargetIndex = ReadonlyMap<string, ReadonlySet<string | null>>;
 
 function check(scope: WeakTextWarning['scope'], f: { ruleId: string; url: string; path: string; selector: string; fingerprint: string }, html: string): WeakTextWarning | null {
   const name = accessibleTextFromHtml(html);
@@ -397,27 +403,71 @@ function check(scope: WeakTextWarning['scope'], f: { ruleId: string; url: string
 }
 
 /**
- * Selector text compared verbatim: nothing is normalised, not even whitespace, because whitespace inside quoted
- * attribute values or escapes is significant (`[data-code="Zone  A"]` and `[data-code="Zone A"]` are different
- * elements). axe writes its selectors the same way every run, so verbatim comparison loses no real matches.
+ * Structural identity of an axe target: canonical JSON that keeps the frame and shadow-DOM structure. In axe,
+ * each top-level part is one frame (`["#host", "button"]` = a button inside the iframe #host), and a nested
+ * array is a path through shadow roots (`[["#host", "button"]]` = a button in #host's shadow root). Both
+ * flatten to the same selector text, `#host button`, so the flat text alone cannot tell them apart. Strings
+ * are kept verbatim (whitespace inside quoted attribute values is significant). A one-item shadow path is the
+ * same as a plain string. Returns null for anything malformed (never coerces).
  */
-function exactSelector(selector: string): string {
-  return String(selector);
+export function targetKey(target: unknown): string | null {
+  if (!Array.isArray(target) || target.length === 0) return null;
+  const parts: (string | string[])[] = [];
+  for (const part of target as unknown[]) {
+    if (typeof part === 'string' && part.trim()) { parts.push(part); continue; }
+    if (Array.isArray(part) && part.length > 0 && part.every((p) => typeof p === 'string' && p.trim())) {
+      parts.push(part.length === 1 ? part[0] as string : [...part as string[]]);
+      continue;
+    }
+    return null;
+  }
+  return JSON.stringify(parts);
+}
+
+/** The gate's flat selector for a target (parse.ts: shadow paths joined by a space, then frames by a space). */
+function flatSelector(target: readonly unknown[]): string {
+  return target.map((part) => Array.isArray(part) ? part.join(' ') : part).join(' ');
+}
+
+/**
+ * The structural identity of one node in one result, or null when it cannot be known. Raw axe JSON keeps
+ * nested targets, so its `target` is used as is. `a11ygate scan` writes flat `target` strings; since this
+ * version it also writes the axe target in `axeTarget` wherever it has a shadow path and marks the result with
+ * `nestedTargets: true`. A flat scan result without that mark (an older scan) cannot tell a shadow path from a
+ * descendant selector, so its nodes have no identity and are never matched.
+ */
+function nodeTargetKey(result: Record<string, unknown>, node: Record<string, unknown>): string | null {
+  if (!Array.isArray(node.target)) return null;
+  if (node.axeTarget !== undefined) {
+    const key = targetKey(node.axeTarget);
+    // The recorded structure must describe the same flat selector, or the node is not trusted.
+    if (!key || !Array.isArray(node.axeTarget) || targetKey(node.target) === null || flatSelector(node.axeTarget) !== flatSelector(node.target)) return null;
+    return key;
+  }
+  const flattenedByScan = isRecord(result.scanConfig) && result.scanConfig.source === 'a11ygate scan';
+  if (flattenedByScan && result.nestedTargets !== true) return null;
+  return targetKey(node.target);
 }
 
 function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
+function indexKey(ruleId: string, url: string, selector: string): string {
+  return `${ruleId}\u0000${url}\u0000${selector}`;
+}
+
 /**
  * Advisory warnings for name-type rules. `reported` = new + still-open findings; `fixed` = baseline findings
- * no longer reported; `passes` = name-rule pass nodes from the current axe JSON (see namePassNodes).
+ * no longer reported; `passes` = name-rule pass nodes from the current axe JSON (see namePassNodes);
+ * `baselineTargets` = structural identities of the baseline's name-rule violation nodes (see violationTargets).
  * `fingerprintOf` must be the gate's own fingerprint function so a fixed finding maps to the same element.
  */
 export function collectWeakText(input: {
   reported: readonly FindingLike[];
   fixed: readonly FindingLike[];
   passes: readonly PassNode[];
+  baselineTargets: TargetIndex;
   fingerprintOf: (ruleId: string, selector: string, url: string) => string;
 }): WeakTextWarning[] {
   const out: WeakTextWarning[] = [];
@@ -427,20 +477,27 @@ export function collectWeakText(input: {
     if (w) out.push(w);
   }
   // A fixed finding is attributed to a pass node only with exact evidence: the same page state (the gate's
-  // fingerprint) AND the same selector text, verbatim. Fingerprints drop positional and generated parts
-  // (`.card:nth-child(1) button` and `.card:nth-child(2) button` share one), and stored scan evidence keeps
-  // only weak names, so a fingerprint-only match could show a sibling's name. Ambiguous means no warning.
+  // fingerprint) AND the same axe target structure, compared verbatim. Fingerprints drop positional and
+  // generated parts (`.card:nth-child(1) button` and `.card:nth-child(2) button` share one), and the flat
+  // selector text drops frame and shadow boundaries (an iframe's button and a shadow root's button can both be
+  // `#host button`), so either alone could show another element's name. Ambiguous or unknown: no warning.
   const passesByKey = new Map<string, Set<string>>();
   for (const p of input.passes) {
-    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\u0000${exactSelector(p.selector)}`;
+    if (p.target === null) continue;
+    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\u0000${p.target}`;
     const snippets = passesByKey.get(key) ?? new Set<string>();
     snippets.add(p.html);
     passesByKey.set(key, snippets);
   }
   for (const f of input.fixed) {
     if (!RULES.has(f.ruleId)) continue;
-    const snippets = passesByKey.get(`${f.fingerprint}\u0000${exactSelector(f.selector)}`);
-    // Missing, or one selector with different markup (two documents for one state disagree): stay quiet.
+    // The baseline must name exactly one known structure for this finding's flat selector.
+    const targets = input.baselineTargets.get(indexKey(f.ruleId, f.url, f.selector));
+    if (!targets || targets.size !== 1) continue;
+    const target = [...targets][0];
+    if (target === null || target === undefined) continue;
+    const snippets = passesByKey.get(`${f.fingerprint}\u0000${target}`);
+    // Missing, or one target with different markup (two documents for one state disagree): stay quiet.
     if (!snippets || snippets.size !== 1) continue;
     const w = check('fixed', f, [...snippets][0]!);
     if (w) out.push(w);
@@ -452,6 +509,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Every result object in raw axe JSON documents (one result, an array, or a { results } envelope); lenient. */
+function eachResult(documents: readonly { text: string }[], visit: (result: Record<string, unknown>) => void): void {
+  for (const document of documents) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(String(document.text).replace(/^﻿/, '')); } catch { continue; }
+    if (isRecord(parsed) && !Array.isArray(parsed.violations) && Array.isArray(parsed.results)) parsed = parsed.results;
+    for (const result of Array.isArray(parsed) ? parsed : [parsed]) {
+      if (isRecord(result) && typeof result.url === 'string') visit(result);
+    }
+  }
+}
+
+/** Name-rule nodes of one list (`violations` or `passes`) of a result; anything malformed is skipped. */
+function eachNameNode(result: Record<string, unknown>, list: unknown, visit: (ruleId: string, node: Record<string, unknown>, selector: string) => void): void {
+  if (!Array.isArray(list)) return;
+  for (const rule of list) {
+    if (!isRecord(rule) || typeof rule.id !== 'string' || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
+    for (const node of rule.nodes) {
+      if (!isRecord(node) || typeof node.html !== 'string' || !Array.isArray(node.target)) continue;
+      // Only plain strings (or arrays of strings, for shadow DOM) are read; anything else skips the node
+      // without coercion, so odd optional evidence can never throw.
+      const parts = node.target.map((part: unknown) => typeof part === 'string' ? part
+        : Array.isArray(part) && part.every((p) => typeof p === 'string') ? part.join(' ') : '');
+      if (!parts.length || parts.some((part) => !part.trim())) continue;
+      visit(rule.id, node, parts.join(' '));
+    }
+  }
+}
+
 /**
  * Name-rule `passes` nodes from raw axe JSON documents (one result, an array, or a { results } envelope).
  * Lenient and side-effect free: anything malformed is ignored, so the gate's own parsing and validation
@@ -459,25 +545,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function namePassNodes(documents: readonly { text: string }[]): PassNode[] {
   const out: PassNode[] = [];
-  for (const document of documents) {
-    let parsed: unknown;
-    try { parsed = JSON.parse(String(document.text).replace(/^﻿/, '')); } catch { continue; }
-    if (isRecord(parsed) && !Array.isArray(parsed.violations) && Array.isArray(parsed.results)) parsed = parsed.results;
-    for (const result of Array.isArray(parsed) ? parsed : [parsed]) {
-      if (!isRecord(result) || typeof result.url !== 'string' || !Array.isArray(result.passes)) continue;
-      for (const rule of result.passes) {
-        if (!isRecord(rule) || typeof rule.id !== 'string' || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
-        for (const node of rule.nodes) {
-          if (!isRecord(node) || typeof node.html !== 'string' || !Array.isArray(node.target)) continue;
-          // Only plain strings (or arrays of strings, for shadow DOM) are read; anything else skips the node
-          // without coercion, so odd optional evidence can never throw.
-          const parts = node.target.map((part: unknown) => typeof part === 'string' ? part
-            : Array.isArray(part) && part.every((p) => typeof p === 'string') ? part.join(' ') : '');
-          if (!parts.length || parts.some((part) => !part.trim())) continue;
-          out.push({ ruleId: rule.id, url: result.url, selector: parts.join(' '), html: node.html });
-        }
-      }
-    }
-  }
+  eachResult(documents, (result) => {
+    eachNameNode(result, result.passes, (ruleId, node, selector) => {
+      out.push({ ruleId, url: result.url as string, selector, target: nodeTargetKey(result, node), html: node.html as string });
+    });
+  });
+  return out;
+}
+
+/**
+ * Structural identities of the name-rule violation nodes in the baseline documents, keyed by rule, page URL
+ * and the gate's flat selector, so a fixed finding (which only carries the flat selector) can be traced back
+ * to its axe target. A flat selector that maps to more than one structure, or to an unknown one, is ambiguous.
+ */
+export function violationTargets(documents: readonly { text: string }[]): TargetIndex {
+  const out = new Map<string, Set<string | null>>();
+  eachResult(documents, (result) => {
+    eachNameNode(result, result.violations, (ruleId, node, selector) => {
+      const key = indexKey(ruleId, result.url as string, selector);
+      const targets = out.get(key) ?? new Set<string | null>();
+      targets.add(nodeTargetKey(result, node));
+      out.set(key, targets);
+    });
+  });
   return out;
 }
