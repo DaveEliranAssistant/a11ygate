@@ -100,6 +100,10 @@ The comment is marked with `<!-- a11ygate -->` and updated in place on later run
 
 Commenting needs `issues: write` so the token can create an issue comment on the pull request.
 
+## Weak accessible text (advisory)
+
+The summary and the pull request comment can include a "Weak accessible text (advisory)" section. It lists name-type findings (for example `image-alt`, `link-name`, `button-name`) whose element has a placeholder or generic accessible name such as `image`, `click here` or `img_1234.png`, including elements whose baseline finding is now fixed. It is deterministic and text-only. It never changes the verdict, the exit code or the counts. To turn it off, set `noWeakTextWarning: true` in `.a11ygate.yml` or `A11YGATE_NO_WEAK_TEXT_WARNING=true` in the step environment. See [docs/weak-text-warning.md](../docs/weak-text-warning.md).
+
 ## Suggested changes
 
 When `comment` and `suggest-fixes` are both true, the action also posts pull request review comments with a ```` ```suggestion ```` block. It does this only for **new** findings, only for these rule-based fixes, and only when the element maps to exactly one line inside the pull request diff:

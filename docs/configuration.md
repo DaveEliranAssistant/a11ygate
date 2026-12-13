@@ -56,6 +56,7 @@ entire list; repeatable flags still collect within the CLI source.
 | `engines` | scan engine selection; doctor peer checks | `A11YGATE_ENGINES` | [axe] |
 | `modelFixes` | doctor / Action model suggestions, subject to consent below | `A11YGATE_MODEL_FIXES` | false |
 | `baseline` | scan fingerprint baseline; ci/Action axe JSON baseline | `A11YGATE_BASELINE` | absent |
+| `noWeakTextWarning` | ci/Action: omit the advisory [weak accessible text](weak-text-warning.md) section (`--no-weak-text-warning`); never changes verdict, exit code or counts | `A11YGATE_NO_WEAK_TEXT_WARNING` | false (section on) |
 | `formats` | scan/ci/Action extra report formats; needs `outDir` | `A11YGATE_FORMATS` | [] |
 | `outDir` | scan/ci/Action report directory | `A11YGATE_OUT_DIR` | absent |
 | `delayMs` | scan global crawl start delay | `A11YGATE_DELAY_MS` | 1000 |

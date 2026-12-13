@@ -39,6 +39,7 @@ Start with the [README](../README.md) (quickstart, CI matrix, troubleshooting su
 
 ## Reports, exports and evidence
 
+- [Weak accessible text (advisory)](weak-text-warning.md): the gate's non-blocking warning for placeholder or generic accessible names
 - [Report languages](report-locales.md) (English shipped; pseudo-locales for layout testing)
 - PDF report: `a11ygate report pdf <scan.json|out-dir> -o report.pdf` (see the [CLI reference](../packages/cli/README.md) and `a11ygate --help`)
 - [Developer handoff tickets](../packages/cli/README.md#developer-handoff-tickets-a11y-r54)
