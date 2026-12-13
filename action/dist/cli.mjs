@@ -1426,6 +1426,36 @@ function visibleText(inner) {
   const all = normalizeName(withAlt.join(" "));
   return { text: all, fromImgAlt: !!all && !normalizeName(withoutAlt.join(" ")) };
 }
+function svgOwnTitle(inner) {
+  const token = /<!--[\s\S]*?-->|<\/([a-z][\w:-]*)\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</gi;
+  const stack = [];
+  let titleStart = -1;
+  let found;
+  for (const m of inner.matchAll(token)) {
+    const [whole, endTag, startTag, rest] = m;
+    if (whole.startsWith("<!--")) continue;
+    if (endTag !== void 0) {
+      const tag = endTag.toLowerCase();
+      if (stack.pop() !== tag) return null;
+      if (tag === "title" && stack.length === 0 && titleStart >= 0) {
+        if (found !== void 0) return null;
+        found = inner.slice(titleStart, m.index);
+        titleStart = -1;
+      }
+      continue;
+    }
+    if (startTag !== void 0) {
+      const tag = startTag.toLowerCase();
+      if (/\/\s*$/.test(rest ?? "")) continue;
+      if (tag === "title" && stack.length === 0) titleStart = m.index + whole.length;
+      stack.push(tag);
+      continue;
+    }
+    if (whole === "<") return null;
+  }
+  if (stack.length) return null;
+  return found;
+}
 var FIELD_TAGS = /* @__PURE__ */ new Set(["input", "select", "textarea"]);
 var CONTENT_ROLES = /* @__PURE__ */ new Set([
   "button",
@@ -1478,9 +1508,13 @@ function accessibleTextFromHtml(html) {
     if (closing < start[0].length) return null;
     const inner = source.slice(start[0].length, closing);
     if (tag === "svg") {
-      const title2 = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
-      const titleText = title2 === void 0 ? null : visibleText(title2);
-      if (titleText?.text) return { ...base, text: titleText.text, source: "svg title" };
+      const own = svgOwnTitle(inner);
+      if (own === null) return null;
+      if (own !== void 0) {
+        const titleText = visibleText(own);
+        if (titleText === null) return null;
+        if (titleText.text) return { ...base, text: titleText.text, source: "svg title" };
+      }
     } else {
       const visible = visibleText(inner);
       if (visible === null) return null;
@@ -1498,6 +1532,9 @@ function check(scope, f, html) {
   if (!kind) return null;
   return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
 }
+function exactSelector(selector) {
+  return String(selector).replace(/\s+/g, " ").replace(/\s*([>+~])\s*/g, " $1 ").trim();
+}
 function clip(value, max) {
   return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
 }
@@ -1508,16 +1545,18 @@ function collectWeakText(input) {
     const w = check("reported", f, f.html);
     if (w) out.push(w);
   }
-  const passByFingerprint = /* @__PURE__ */ new Map();
+  const passesByKey = /* @__PURE__ */ new Map();
   for (const p of input.passes) {
-    const key = input.fingerprintOf(p.ruleId, p.selector, p.url);
-    if (!passByFingerprint.has(key)) passByFingerprint.set(key, p);
+    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\0${exactSelector(p.selector)}`;
+    const snippets = passesByKey.get(key) ?? /* @__PURE__ */ new Set();
+    snippets.add(p.html);
+    passesByKey.set(key, snippets);
   }
   for (const f of input.fixed) {
     if (!RULES.has(f.ruleId)) continue;
-    const pass = passByFingerprint.get(f.fingerprint);
-    if (!pass) continue;
-    const w = check("fixed", f, pass.html);
+    const snippets = passesByKey.get(`${f.fingerprint}\0${exactSelector(f.selector)}`);
+    if (!snippets || snippets.size !== 1) continue;
+    const w = check("fixed", f, [...snippets][0]);
     if (w) out.push(w);
   }
   return out.sort((a, b) => a.path.localeCompare(b.path) || a.ruleId.localeCompare(b.ruleId) || a.selector.localeCompare(b.selector) || a.scope.localeCompare(b.scope));
@@ -2703,7 +2742,9 @@ Options:
   -b, --baseline <file>        Baseline axe-core JSON. Repeatable. Omit to treat every current finding as new.
   -t, --threshold <impact>     minor, moderate, serious, or critical. Default: serious.
                                Exit 1 only when a new finding is at or above this impact.
-  -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
+  -m, --markdown <file>        Also write the Markdown summary to this file. A summary is always printed;
+                               with --markdown, the printed copy omits the weak-text advisory section,
+                               which is in the file (and in --out-dir's a11ygate.md).
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
       --manual-evidence <file> Import schemaVersion 1 human evidence separately from automated checks.
