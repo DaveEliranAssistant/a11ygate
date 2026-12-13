@@ -1,0 +1,65 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, test } from '@playwright/test';
+import { serveFixture } from './scan-server';
+
+// A real Chromium + axe scan of a "before" and an "after" page, then the ci gate on the two scan reports:
+// the advisory names the weak names that replaced missing ones; the gate result is the same with it off.
+const repoRoot = path.resolve(__dirname, '..');
+const cli = path.join(repoRoot, 'packages/cli/dist/cli.mjs');
+const fixtures = path.join(__dirname, 'fixtures', 'weak-text');
+
+function runCli(args: string[], cwd: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test.describe('weak accessible text advisory from a real scan', () => {
+  test.describe.configure({ mode: 'serial', timeout: 120_000 });
+  let dir: string;
+
+  test.beforeAll(async () => {
+    const built = spawnSync(process.execPath, [path.join(repoRoot, 'packages/cli/build.mjs')], { cwd: repoRoot, encoding: 'utf8' });
+    expect(built.status, built.stderr).toBe(0);
+    dir = await mkdtemp(path.join(tmpdir(), 'a11ygate-weak-e2e-'));
+  });
+
+  test.afterAll(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+
+  test('scan → scan → ci flags "image" and "click here" on fixed findings, never the gate', async () => {
+    for (const state of ['before', 'after']) {
+      const server = await serveFixture(path.join(fixtures, state));
+      try {
+        const result = await runCli(['scan', `${server.origin}/`, '--delay-ms', '0', '--out-dir', state], dir);
+        expect([0, 1], result.stderr).toContain(result.code);
+      } finally { await server.close(); }
+    }
+    const scan = JSON.parse(await readFile(path.join(dir, 'after', 'a11ygate-scan.json'), 'utf8'));
+    expect(scan.results[0].passes.map((r: { id: string }) => r.id)).toEqual(expect.arrayContaining(['image-alt', 'link-name', 'button-name']));
+
+    const gate = (extra: string[]) => runCli(['ci', '--current', 'after/a11ygate-scan.json', '--baseline', 'before/a11ygate-scan.json', '--json', '-', ...extra], dir);
+    const on = await gate([]);
+    const off = await gate(['--no-weak-text-warning']);
+    expect(on.code, on.stderr).toBe(off.code);
+    const onJson = JSON.parse(on.stdout);
+    const offJson = JSON.parse(off.stdout);
+    expect(onJson.verdict).toBe(offJson.verdict);
+    expect(onJson.counts).toEqual(offJson.counts);
+    expect(onJson.counts.fixed).toBeGreaterThanOrEqual(3);
+    expect(offJson).not.toHaveProperty('weakText');
+    const flagged = onJson.weakText.warnings.map((w: { ruleId: string; text: string }) => `${w.ruleId}:${w.text}`).sort();
+    expect(flagged).toEqual(['image-alt:image', 'link-name:click here']);
+
+    const md = await runCli(['ci', '--current', 'after/a11ygate-scan.json', '--baseline', 'before/a11ygate-scan.json'], dir);
+    expect(md.stdout).toContain('## Weak accessible text (advisory)');
+    expect(md.stdout).not.toContain('"Add to cart"');
+  });
+});

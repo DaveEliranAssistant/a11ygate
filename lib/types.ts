@@ -31,6 +31,11 @@ export type AxeResults = {
   scanStatus?: 'complete' | 'failed';
   scanError?: string;
   incomplete?: AxeViolation[];
+  /**
+   * Optional, advisory-only evidence: axe `passes` for name-type rules (bounded; see lib/scan/engines/axe.ts).
+   * Read only by the weak accessible text advisory; never by parsing, the diff or the gate.
+   */
+  passes?: { id: string; nodes: { target: string[]; html: string }[] }[];
 };
 
 export type Finding = {
