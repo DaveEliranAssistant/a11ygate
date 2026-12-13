@@ -3,8 +3,10 @@
 Automated testing only. Not a WCAG audit, certification or legal advice.
 
 The `ci` gate (`a11ygate [ci]`, which the GitHub Action also runs) adds an advisory section,
-**Weak accessible text (advisory)**, to its Markdown summary. That summary is what the CLI prints, what
-`--markdown` writes and what the Action posts as its pull request comment. The section lists accessible
+**Weak accessible text (advisory)**, to its Markdown summary. That summary is what `--markdown` writes, what
+the Action posts as its pull request comment and, when no `--markdown` file is given, what the CLI prints
+(with `--markdown <file>`, stdout carries the summary without this section; see [size limits](#size-limits)).
+The section lists accessible
 names that look like placeholders or generic words, for example an image whose alt text is now `image`,
 or a link whose only text is `click here`.
 
@@ -26,21 +28,30 @@ Only axe rules about missing names are in scope: `image-alt`, `input-image-alt`,
 2. **Elements whose finding disappeared**: a baseline finding that is now reported as fixed. The same element
    (the same A11yGate fingerprint: rule, normalised selector and page) is looked up in the current axe JSON's
    `passes` array, and its new name is checked. axe-core and `@axe-core/playwright` include `passes` by
-   default. `a11ygate scan` keeps a bounded copy of the name-rule `passes` in its JSON report
-   (`results[].passes`: at most 100 nodes per page, snippets cut to 300 characters, redacted like the rest of
-   the report), so `a11ygate ci --current a11ygate-scan.json --baseline <older a11ygate-scan.json>` works too.
+   default. `a11ygate scan` keeps a small, optional copy of name-rule `passes` in its JSON report
+   (`results[].passes`), so `a11ygate ci --current a11ygate-scan.json --baseline <older a11ygate-scan.json>`
+   works too. Only pass nodes whose name this checker would flag are kept (strong names are never stored),
+   at most 100 per page. A node whose snippet is longer than 300 characters or whose selector is longer than
+   300 characters is dropped whole, never cut, so the report's redaction of registered credentials always
+   sees complete values. If the scan JSON with this evidence would be larger than the 8 MB input limit of
+   `ci`/`report`, all of it is removed, so the evidence can never make a scan JSON unreadable by the gate.
    If your current JSON has no `passes` (for example, you removed it to save space), this part is skipped.
 
 The name is read from the snippet in this order: `aria-label`, `alt` (img, area, input type=image),
 `value` (input buttons), the `<title>` of an `<svg>`, the visible text (including the `alt` of inner images,
-skipping `aria-hidden` content), then `title`. The reader stays quiet (nothing is reported) when the snippet
+skipping `aria-hidden="true"` content), then `title`. Visible text is only used when the element's role takes
+its name from its contents (links, buttons, `summary`, and ARIA roles such as `link`, `button`, `tab`,
+`menuitem`, `option`, `treeitem`): `<div role="img" title="Office floor plan">icon</div>` is read as
+`Office floor plan`, like browsers do. Markup is read with a quote-aware tokenizer, so text inside a quoted
+attribute value (`data-note="aria-hidden=true"`) is never taken for an attribute. The reader stays quiet (nothing is reported) when the snippet
 alone cannot settle the name:
 
 - `aria-labelledby` on the element, or a form field (`input`, `select`, `textarea`) without `aria-label`,
   since a `<label>` elsewhere in the page may name it;
 - inner content that changes the name in ways a text reader cannot follow: hidden content (`hidden`,
-  inline `display`/`visibility` styles, `sr-only`/`visually-hidden` classes), nested `aria-label`,
-  `aria-labelledby` or `role`, and embedded controls;
+  `inert`, inline `display`/`visibility`/`clip`/positioning styles, `sr-only`/`visually-hidden` classes),
+  nested `aria-label`, `aria-labelledby`, `role` or `title`, `aria-hidden` other than `true`, nested `<svg>`
+  that is not `aria-hidden`, embedded controls, and unbalanced or stray markup;
 - visible text from a cut-off snippet (axe shortens long markup). A name from the start tag (`aria-label`,
   `alt`, `value`) is still used when the start tag itself is complete.
 
@@ -108,5 +119,10 @@ variable for this switch.
   names are missed.
 - Elements whose finding disappeared are checked only when the current axe JSON contains `passes`, and only
   when the element keeps the same fingerprint. Hiding or removing an element is not judged here.
+- Scan JSON evidence is bounded: past 100 potentially weak names on one page (in axe's order), later ones on
+  that page are not kept; snippets or selectors over 300 characters are not kept; and on very large scans
+  whose JSON would pass 8 MB, the evidence is dropped entirely. In those cases some fixed elements with weak
+  names are not shown. Raw axe JSON passed to `ci` directly is read in full (within the same 8 MB limit).
+- The evidence filter runs with the checker of the A11yGate version that produced the scan JSON.
 - The section is part of the `ci` gate summary and the PR comment. The `a11ygate scan` and `a11ygate report`
   Markdown/HTML reports do not render it; pass the scan JSON to `a11ygate ci` to see it.
