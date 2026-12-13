@@ -396,9 +396,13 @@ function check(scope: WeakTextWarning['scope'], f: { ruleId: string; url: string
   return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
 }
 
-/** Selector text compared verbatim apart from whitespace; no positional or generated part is removed. */
+/**
+ * Selector text compared verbatim: nothing is normalised, not even whitespace, because whitespace inside quoted
+ * attribute values or escapes is significant (`[data-code="Zone  A"]` and `[data-code="Zone A"]` are different
+ * elements). axe writes its selectors the same way every run, so verbatim comparison loses no real matches.
+ */
 function exactSelector(selector: string): string {
-  return String(selector).replace(/\s+/g, ' ').replace(/\s*([>+~])\s*/g, ' $1 ').trim();
+  return String(selector);
 }
 
 function clip(value: string, max: number): string {
@@ -423,7 +427,7 @@ export function collectWeakText(input: {
     if (w) out.push(w);
   }
   // A fixed finding is attributed to a pass node only with exact evidence: the same page state (the gate's
-  // fingerprint) AND the same selector text. Fingerprints drop positional and generated parts
+  // fingerprint) AND the same selector text, verbatim. Fingerprints drop positional and generated parts
   // (`.card:nth-child(1) button` and `.card:nth-child(2) button` share one), and stored scan evidence keeps
   // only weak names, so a fingerprint-only match could show a sibling's name. Ambiguous means no warning.
   const passesByKey = new Map<string, Set<string>>();

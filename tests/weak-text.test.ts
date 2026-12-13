@@ -214,11 +214,24 @@ describe('collectWeakText', () => {
     // Generated ids are dropped from fingerprints as well; a different id is a different element here.
     const fixedId = [f({ ruleId: 'button-name', url, path: '/cart', selector: '#react-1a2b3c button', fingerprint: gateFingerprint('button-name', '#react-1a2b3c button', url), html: '<button></button>' })];
     expect(collectWeakText({ reported: [], fixed: fixedId, passes: [{ ...weak, selector: '#react-9f8e7d button' }], fingerprintOf: gateFingerprint })).toEqual([]);
-    // A different combinator is a different selector; extra whitespace around the same combinators is not.
+    // Selectors are compared verbatim: a different combinator or different whitespace is a different selector.
     expect(collectWeakText({ reported: [], fixed: fixedAt('.card:nth-child(2)>button'), passes: [weak], fingerprintOf: gateFingerprint })).toHaveLength(0);
-    expect(collectWeakText({ reported: [], fixed: fixedAt('.list >  .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(1);
+    expect(collectWeakText({ reported: [], fixed: fixedAt('.list >  .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(0);
+    expect(collectWeakText({ reported: [], fixed: fixedAt('.list > .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(1);
     // One selector with two different snippets (two documents disagree): ambiguous, so nothing is shown.
     expect(collectWeakText({ reported: [], fixed: fixedAt(second), passes: [weak, { ...weak, html: '<button>Remove item</button>' }], fingerprintOf: gateFingerprint })).toEqual([]);
+  });
+
+  it('whitespace inside quoted attribute values is significant: no attribution across them (round 4 finding)', () => {
+    const url = 'https://shop.test/zones';
+    const fixedSel = 'button[data-code="Zone  A"]';
+    const weakSel = 'button[data-code="Zone A"]';
+    const fixed = [f({ ruleId: 'button-name', url, path: '/zones', selector: fixedSel, fingerprint: gateFingerprint('button-name', fixedSel, url), html: '<button data-code="Zone  A"></button>' })];
+    // Only the weak sibling is in the current evidence (scan JSON keeps weak names only).
+    const passes = [{ ruleId: 'button-name', url, selector: weakSel, html: '<button data-code="Zone A">button</button>' }];
+    expect(collectWeakText({ reported: [], fixed, passes, fingerprintOf: gateFingerprint })).toEqual([]);
+    // Control: the identical selector is attributed.
+    expect(collectWeakText({ reported: [], fixed, passes: [{ ...passes[0]!, selector: fixedSel }], fingerprintOf: gateFingerprint }).map((w) => [w.selector, w.text])).toEqual([[fixedSel, 'button']]);
   });
 
   it('reads name-rule passes leniently from single, array and envelope documents', () => {

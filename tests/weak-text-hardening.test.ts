@@ -283,6 +283,27 @@ describe('fixed-element attribution with repeated controls (round 3, finding 1)'
   });
 });
 
+describe('fixed-element attribution with quoted attribute selectors (round 4 finding)', () => {
+  it('ci does not move a weak name across selectors that differ only by whitespace inside a quoted value', async () => {
+    const url = 'http://127.0.0.1:4173/zones';
+    const rule = { id: 'button-name', impact: 'critical', tags: ['wcag2a', 'wcag412'], help: 'Buttons must have discernible text', helpUrl: 'https://dequeuniversity.com/rules/axe/4.14/button-name' };
+    const base = { url, testEngine: { version: '4.14.0' }, toolOptions: { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } } };
+    const baseline = [{ ...base, timestamp: '2026-12-01T09:00:00.000Z', violations: [{ ...rule, nodes: [{ target: ['button[data-code="Zone  A"]'], html: '<button data-code="Zone  A"></button>' }] }] }];
+    const weak = { target: ['button[data-code="Zone A"]'], html: '<button data-code="Zone A">button</button>' };
+    for (const current of [
+      [{ ...base, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes: [{ ...rule, nodes: [weak] }] }],
+      { results: [{ ...base, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes: [{ ...rule, nodes: [weak] }] }] },
+    ]) {
+      const { on, off } = await gateBoth(current, baseline);
+      expectSameGate(on, off);
+      expect(on.code).toBe(0);
+      expect(on.json.counts).toEqual({ new: 0, fixed: 1, stillOpen: 0 });
+      expect(on.json).not.toHaveProperty('weakText');
+      expect(on.markdown).not.toContain('Weak accessible text');
+    }
+  });
+});
+
 describe('scan output keeps bounded name evidence for ci (finding 3; round 2 findings 1, 2, 4)', () => {
   const nativeAxe = (passes: unknown) => ({ testEngine: { version: '4.14.0' }, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes });
 

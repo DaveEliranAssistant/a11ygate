@@ -28,7 +28,7 @@ Only axe rules about missing names are in scope: `image-alt`, `input-image-alt`,
 2. **Elements whose finding disappeared**: a baseline finding that is now reported as fixed. The same element
    is looked up in the current axe JSON's `passes` array, and its new name is checked. "The same element"
    needs exact evidence: the same rule and page state (query and hash included) **and the same selector text**
-   (only whitespace is normalised). The gate's fingerprint is not enough here, because it drops positional and
+   (compared verbatim, whitespace included, because spaces inside quoted attribute values are significant). The gate's fingerprint is not enough here, because it drops positional and
    generated parts: `.card:nth-child(1) button` and `.card:nth-child(2) button` share one fingerprint, and
    matching on it could show a sibling's name for the element that was fixed. When there is no exact match,
    or two documents give the same selector different markup, nothing is shown. axe-core and `@axe-core/playwright` include `passes` by
