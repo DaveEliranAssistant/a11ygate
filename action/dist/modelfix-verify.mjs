@@ -555,6 +555,32 @@ var IMPACTS = ["minor", "moderate", "serious", "critical"];
 // lib/limits.ts
 var MAX_AXE_JSON_BYTES = 8 * 1024 * 1024;
 
+// lib/weak-text.ts
+var WEAK_TEXT_RULES = [
+  "area-alt",
+  "aria-command-name",
+  "aria-dialog-name",
+  "aria-input-field-name",
+  "aria-meter-name",
+  "aria-progressbar-name",
+  "aria-toggle-field-name",
+  "aria-tooltip-name",
+  "aria-treeitem-name",
+  "button-name",
+  "frame-title",
+  "image-alt",
+  "input-button-name",
+  "input-image-alt",
+  "label",
+  "link-name",
+  "object-alt",
+  "role-img-alt",
+  "select-name",
+  "summary-name",
+  "svg-img-alt"
+];
+var RULES = new Set(WEAK_TEXT_RULES);
+
 // lib/i18n/index.ts
 var SHIPPED_REPORT_LANGS = ["en"];
 var PSEUDO_REPORT_LANGS = ["en-XA", "ar-XB"];

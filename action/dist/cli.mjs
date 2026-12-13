@@ -161,7 +161,7 @@ function groupFindings(findings, by) {
 var SHARED_COMPONENT_DISCLAIMER = "Likely shared components are heuristic suggestions based on matching rules, normalized selector paths and similar HTML. Review examples to confirm whether one component fix applies. Finding totals and gate decisions are unchanged.";
 function normalizedComponentHtml(html) {
   return html.trim().replace(/<!--[^]*?-->/g, "").replace(/>([^<]+)</g, (_, text) => text.trim() ? ">TEXT<" : "><").replace(/<([\w:-]+)([^<>]*?)(\/?)>/g, (_, tag, attrs, closing) => {
-    const attributes = [...attrs.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g)].map((match) => {
+    const attributes2 = [...attrs.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g)].map((match) => {
       const name = match[1].toLowerCase();
       let value = match[2] ?? match[3] ?? match[4] ?? "";
       if (/^(href|src|value)$/.test(name)) value = "*";
@@ -169,7 +169,7 @@ function normalizedComponentHtml(html) {
       else if (name === "class") value = normaliseSelector(value.split(/\s+/).filter(Boolean).sort().map((c) => `.${c}`).join(""));
       return [name, value.replace(/\s+/g, " ").trim()];
     }).sort((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
-    return `<${tag.toLowerCase()} ${JSON.stringify(attributes)}${closing}>`;
+    return `<${tag.toLowerCase()} ${JSON.stringify(attributes2)}${closing}>`;
   }).replace(/\s+/g, " ").trim();
 }
 function compareText(a, b) {
@@ -1112,6 +1112,306 @@ function findingGuidance(f) {
   return { ...rules[f.ruleId] ?? { userImpact: `The affected element may prevent people using assistive technology from perceiving or operating the content (${f.ruleId}); assess the actual user journey.`, remediation: f.help + " Consult the rule guidance and review the actual component; automated advice is not a verified fix.", verification: ["Inspect the affected element and applicable rule guidance.", "Re-run the same rule on the same page/state and manually verify the relevant keyboard/screen-reader journey."] }, source: "Rule-based guidance; contextual human review required, not legal advice or certification." };
 }
 
+// lib/weak-text.ts
+var WEAK_TEXT_RULES = [
+  "area-alt",
+  "aria-command-name",
+  "aria-dialog-name",
+  "aria-input-field-name",
+  "aria-meter-name",
+  "aria-progressbar-name",
+  "aria-toggle-field-name",
+  "aria-tooltip-name",
+  "aria-treeitem-name",
+  "button-name",
+  "frame-title",
+  "image-alt",
+  "input-button-name",
+  "input-image-alt",
+  "label",
+  "link-name",
+  "object-alt",
+  "role-img-alt",
+  "select-name",
+  "summary-name",
+  "svg-img-alt"
+];
+var RULES = new Set(WEAK_TEXT_RULES);
+var WEAK_TEXT_NOTICE = "Advisory only: this section never changes the verdict, exit code or counts. A deterministic text heuristic flagged accessible names that look like placeholders or generic words. It reads text only and cannot judge images, visual design or page context, so a person should confirm each item.";
+var WEAK_TEXT_WHY = {
+  generic: "a generic word that names the kind of element, not its content or purpose",
+  "vague-link": "vague on its own; it does not say where the link goes or what the control does",
+  placeholder: "looks like placeholder or test text left in place of a real name",
+  "file-name": "looks like a file name, not a description",
+  "no-letters": "has no letters or digits, so assistive technology announces symbols or nothing useful",
+  "element-type": "repeats the element type or role, which assistive technology already announces"
+};
+var GENERIC = /* @__PURE__ */ new Set([
+  "image",
+  "images",
+  "img",
+  "picture",
+  "pic",
+  "photo",
+  "photograph",
+  "graphic",
+  "icon",
+  "logo",
+  "thumbnail",
+  "spacer",
+  "button",
+  "btn",
+  "link",
+  "hyperlink",
+  "input",
+  "field",
+  "text field",
+  "textbox",
+  "text box",
+  "form field",
+  "dropdown",
+  "drop down",
+  "element",
+  "svg",
+  "iframe",
+  "frame",
+  "object",
+  "graphic image",
+  "image link",
+  "link image",
+  "icon image",
+  "image icon",
+  "alt",
+  "alt text",
+  "aria label",
+  "aria-label"
+]);
+var VAGUE = /* @__PURE__ */ new Set([
+  "click here",
+  "here",
+  "click",
+  "click me",
+  "more",
+  "read more",
+  "learn more",
+  "see more",
+  "more info",
+  "more information",
+  "this",
+  "this link",
+  "link here",
+  "go here",
+  "tap here",
+  "press here",
+  "continue reading"
+]);
+var PLACEHOLDER = /* @__PURE__ */ new Set([
+  "todo",
+  "to do",
+  "tbd",
+  "tbc",
+  "fixme",
+  "xxx",
+  "placeholder",
+  "untitled",
+  "no title",
+  "test",
+  "testing",
+  "test test",
+  "asdf",
+  "asdfgh",
+  "asdfghjkl",
+  "qwerty",
+  "foo",
+  "foobar",
+  "dummy",
+  "sample text",
+  "lorem",
+  "lorem ipsum",
+  "n/a",
+  "null",
+  "undefined",
+  "nan",
+  "changeme",
+  "change me"
+]);
+var PLACEHOLDER_PATTERNS = [
+  /\blorem ipsum\b/,
+  /^(todo|fixme|tbd|xxx)\s*[:(]/,
+  /\btodo\(a11ygate\)/,
+  /\b(insert|add|enter|put|your|write)( an?| the)? (alt( text)?|label|description|caption|title|name)( text)? here\b/,
+  /\b(alt text|description|label|caption) (goes )?here\b/,
+  /^(image|img|alt|label) (placeholder|missing|tbd|todo)$/,
+  /^untitled[-_ ]?\d*$/
+];
+var FILE_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|tiff?|heic)$/i;
+var CAMERA_NAME = /^(img|image|dsc|dscn|dscf|dcim|pxl|pic|photo|screenshot|screen shot|capture|untitled|file|banner|hero|icon|logo)[-_ ]?\d{2,}[\w-]*$/i;
+var HASHY = /^[a-f0-9]{16,}$/i;
+var LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+var TAG_WORDS = {
+  a: ["link", "anchor"],
+  area: ["area", "link"],
+  button: ["button"],
+  img: ["img", "image"],
+  input: ["input"],
+  select: ["select", "combobox", "listbox"],
+  svg: ["svg", "graphic"],
+  iframe: ["iframe", "frame"],
+  frame: ["frame"],
+  object: ["object"],
+  summary: ["summary"],
+  textarea: ["textarea"]
+};
+function normalizeName(text) {
+  return text.normalize("NFKC").replace(/\s+/g, " ").trim();
+}
+function weakTextReason(text, context2 = {}) {
+  const name = normalizeName(text);
+  if (!name) return null;
+  if (!LETTER_OR_DIGIT.test(name)) return "no-letters";
+  const lower = name.toLowerCase();
+  const bare = lower.replace(/^[\s"'“”‘’«»([{]+|[\s"'“”‘’«»)\]}.,:;!?…]+$/gu, "").replace(/\s+/g, " ");
+  if (!bare) return "no-letters";
+  const tag = context2.tag?.toLowerCase();
+  const role = context2.role?.toLowerCase();
+  if (tag && (TAG_WORDS[tag] ?? [tag]).includes(bare) || role && bare === role) return "element-type";
+  if (PLACEHOLDER.has(bare) || PLACEHOLDER_PATTERNS.some((re) => re.test(bare))) return "placeholder";
+  if (VAGUE.has(bare)) return "vague-link";
+  if (GENERIC.has(bare)) return "generic";
+  if (FILE_EXT.test(bare) && !/\s/.test(bare)) return "file-name";
+  if (CAMERA_NAME.test(bare) || HASHY.test(bare)) return "file-name";
+  if (context2.src) {
+    const file = decodeSafe(context2.src.split(/[?#]/)[0].split("/").pop() ?? "").toLowerCase();
+    const stem = file.replace(/\.[a-z0-9]{2,5}$/, "");
+    if (file && (bare === file || stem.length > 2 && bare === stem)) return "file-name";
+  }
+  return null;
+}
+function decodeSafe(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+function decodeEntities(value) {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (match, code3) => {
+    const lower = code3.toLowerCase();
+    if (lower in ENTITIES) return ENTITIES[lower];
+    if (lower.startsWith("#x")) return safeChar(parseInt(lower.slice(2), 16), match);
+    if (lower.startsWith("#")) return safeChar(parseInt(lower.slice(1), 10), match);
+    return match;
+  });
+}
+function safeChar(code3, fallback) {
+  return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : fallback;
+}
+function attributes(startTag) {
+  const attrs = {};
+  const body = startTag.replace(/^<[^\s/>]+/, "").replace(/\/?>$/, "");
+  for (const m of body.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const key = m[1].toLowerCase();
+    if (!(key in attrs)) attrs[key] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
+  }
+  return attrs;
+}
+function visibleText(inner) {
+  const withoutHidden = inner.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, " ").replace(/<([a-z][\w-]*)\b[^>]*\baria-hidden\s*=\s*["']?true["']?[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+  const withAlt = withoutHidden.replace(/<img\b[^>]*>/gi, (tag) => ` ${attributes(tag).alt ?? ""} `);
+  return normalizeName(decodeEntities(withAlt.replace(/<[^>]*>/g, " ")));
+}
+function accessibleTextFromHtml(html) {
+  const source = String(html ?? "").trim();
+  const start = /^<([a-z][\w:-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(source);
+  if (!start) return null;
+  const tag = start[1].toLowerCase();
+  if (tag === "html" || tag === "head" || tag === "body") return null;
+  const attrs = attributes(start[0]);
+  const role = attrs.role?.trim().split(/\s+/)[0]?.toLowerCase() || void 0;
+  const base = { tag, ...role ? { role } : {}, ...attrs.src ? { src: attrs.src } : {} };
+  if (attrs["aria-labelledby"]?.trim()) return null;
+  if (attrs["aria-label"]?.trim()) return { ...base, text: attrs["aria-label"], source: "aria-label" };
+  if ((tag === "img" || tag === "area" || tag === "input" && attrs.type?.toLowerCase() === "image") && attrs.alt !== void 0) {
+    return attrs.alt.trim() ? { ...base, text: attrs.alt, source: "alt" } : null;
+  }
+  if (tag === "input" && ["button", "submit", "reset"].includes(attrs.type?.toLowerCase() ?? "") && attrs.value?.trim()) {
+    return { ...base, text: attrs.value, source: "value" };
+  }
+  const voidish = /^(img|input|area|iframe|frame|select|textarea|object|embed)$/.test(tag);
+  if (!voidish) {
+    const closing = source.toLowerCase().lastIndexOf(`</${tag}`);
+    if (closing >= start[0].length) {
+      const inner = source.slice(start[0].length, closing);
+      if (tag === "svg") {
+        const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
+        if (title && visibleText(title)) return { ...base, text: visibleText(title), source: "svg title" };
+      } else {
+        const text = visibleText(inner);
+        if (text) return { ...base, text, source: "text" };
+      }
+    }
+  }
+  if (attrs.title?.trim()) return { ...base, text: attrs.title, source: "title" };
+  return null;
+}
+function check(scope, f, html) {
+  const name = accessibleTextFromHtml(html);
+  if (!name) return null;
+  const kind = weakTextReason(name.text, name);
+  if (!kind) return null;
+  return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: f.selector, fingerprint: f.fingerprint, text: normalizeName(name.text).slice(0, 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
+}
+function collectWeakText(input) {
+  const out = [];
+  for (const f of input.reported) {
+    if (!RULES.has(f.ruleId)) continue;
+    const w = check("reported", f, f.html);
+    if (w) out.push(w);
+  }
+  const passByFingerprint = /* @__PURE__ */ new Map();
+  for (const p of input.passes) {
+    const key = input.fingerprintOf(p.ruleId, p.selector, p.url);
+    if (!passByFingerprint.has(key)) passByFingerprint.set(key, p);
+  }
+  for (const f of input.fixed) {
+    if (!RULES.has(f.ruleId)) continue;
+    const pass = passByFingerprint.get(f.fingerprint);
+    if (!pass) continue;
+    const w = check("fixed", f, pass.html);
+    if (w) out.push(w);
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path) || a.ruleId.localeCompare(b.ruleId) || a.selector.localeCompare(b.selector) || a.scope.localeCompare(b.scope));
+}
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function namePassNodes(documents) {
+  const out = [];
+  for (const document4 of documents) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(document4.text).replace(/^﻿/, ""));
+    } catch {
+      continue;
+    }
+    if (isRecord2(parsed) && !Array.isArray(parsed.violations) && Array.isArray(parsed.results)) parsed = parsed.results;
+    for (const result of Array.isArray(parsed) ? parsed : [parsed]) {
+      if (!isRecord2(result) || typeof result.url !== "string" || !Array.isArray(result.passes)) continue;
+      for (const rule of result.passes) {
+        if (!isRecord2(rule) || typeof rule.id !== "string" || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
+        for (const node of rule.nodes) {
+          if (!isRecord2(node) || typeof node.html !== "string" || !Array.isArray(node.target)) continue;
+          const parts = node.target.map((part) => Array.isArray(part) ? part.map(String).join(" ") : typeof part === "string" ? part : "");
+          if (!parts.length || parts.some((part) => !part.trim())) continue;
+          out.push({ ruleId: rule.id, url: result.url, selector: parts.join(" "), html: node.html });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // lib/export-markdown.ts
 function cell(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\\`*_\[\]()!|]/g, "\\$&").replace(/[\r\n]/g, " ");
@@ -1129,6 +1429,17 @@ function findingLine(finding2) {
 function section(title, findings) {
   if (findings.length === 0) return [`## ${title}`, "", "None.", ""];
   return [`## ${title}`, "", ...findings.map(findingLine), ""];
+}
+function weakTextSection(warnings) {
+  if (!warnings?.length) return [];
+  return [
+    "## Weak accessible text (advisory)",
+    "",
+    WEAK_TEXT_NOTICE,
+    "",
+    ...warnings.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` \u2014 \`${cell(w.selector.replace(/`/g, "'"))}\` \u2014 ${w.scope === "fixed" ? "finding no longer reported; current name" : "reported element; name"} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    ""
+  ];
 }
 function prSummaryMarkdown(input) {
   const lines = [
@@ -1159,6 +1470,7 @@ function prSummaryMarkdown(input) {
     ...section("Fixed", input.diff.fixedFindings),
     ...section("Still open", input.diff.stillOpen),
     ...section("Unassessed \u2014 not verified fixed", input.diff.unassessed ?? []),
+    ...weakTextSection(input.weakText),
     "## Manual evidence \u2014 separate from automated checks",
     "Self-reported, editable human assertions. Reviewer identity and freshness are not verified. These records do not improve the automated gate; absent evidence is unassessed.",
     ...input.manualChecks?.length ? input.manualChecks.map((c) => `- ${cell(c.id)}: ${cell(c.check)}; scope ${cell(c.scope)}; reviewer ${cell(c.reviewer)}; date ${cell(c.date)}; status **${c.status}**; notes ${cell(c.notes)}`) : ["No manual evidence recorded."],
@@ -1346,9 +1658,9 @@ function isPseudoReportLang(lang) {
 function reportDir(lang) {
   return lang === "ar-XB" ? "rtl" : "ltr";
 }
-var PLACEHOLDER = /\{(\w+)\}/g;
+var PLACEHOLDER2 = /\{(\w+)\}/g;
 function formatMessage(template, vars = {}) {
-  return template.replace(PLACEHOLDER, (_, name) => {
+  return template.replace(PLACEHOLDER2, (_, name) => {
     if (!(name in vars)) throw new Error(`Missing message variable {${name}}`);
     return String(vars[name]);
   });
@@ -1411,13 +1723,13 @@ function mapText(template, fn) {
   return template.split(/(\{\w+\})/).map((part) => /^\{\w+\}$/.test(part) ? part : fn(part)).join("");
 }
 function pseudoAccent(template) {
-  const letters = template.replace(PLACEHOLDER, "").replace(/[^A-Za-z]/g, "").length;
+  const letters = template.replace(PLACEHOLDER2, "").replace(/[^A-Za-z]/g, "").length;
   if (letters === 0) return template;
   const accented = mapText(template, (text) => text.replace(/[A-Za-z]/g, (c) => ACCENTS[c] ?? c));
   return `[${accented} ${"\xB7".repeat(Math.max(1, Math.ceil(letters * 0.4)))}]`;
 }
 function pseudoBidi(template) {
-  if (!/[A-Za-z]/.test(template.replace(PLACEHOLDER, ""))) return template;
+  if (!/[A-Za-z]/.test(template.replace(PLACEHOLDER2, ""))) return template;
   return mapText(template, (text) => /[A-Za-z]/.test(text) ? `\u202E${text}\u202C` : text);
 }
 function catalogFor(lang) {
@@ -2146,6 +2458,7 @@ function parseArgs(argv2) {
   let outDir;
   let help = false;
   let version = false;
+  let noWeakTextWarning = false;
   let thresholdText;
   for (let index = 0; index < argv2.length; index += 1) {
     const token = argv2[index] ?? "";
@@ -2158,6 +2471,10 @@ function parseArgs(argv2) {
     }
     if (token === "--version") {
       version = true;
+      continue;
+    }
+    if (token === "--no-weak-text-warning") {
+      noWeakTextWarning = true;
       continue;
     }
     const { name, inline } = flagName(token);
@@ -2200,7 +2517,7 @@ function parseArgs(argv2) {
   }
   return {
     ok: true,
-    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir }
+    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir, ...noWeakTextWarning ? { noWeakTextWarning } : {} }
   };
 }
 
@@ -2250,6 +2567,8 @@ Options:
                                Requires --out-dir. Exit codes are unchanged.
       --out-dir <dir>          Write a11ygate.json and a11ygate.md here, plus any --format files
                                (a11ygate.junit.xml, a11ygate.sarif).
+      --no-weak-text-warning   Omit the advisory "Weak accessible text" section (placeholder or generic
+                               accessible names). It never changes the verdict, exit code or counts.
   -h, --help                   Show this help.
       --version                Show the version.
 
@@ -3108,6 +3427,11 @@ var a11ygate_schema_default = {
       type: "boolean",
       "x-cli": ["--no-screenshots"]
     },
+    noWeakTextWarning: {
+      description: "ci/Action: turn off the advisory 'Weak accessible text' section (placeholder or generic accessible names). The section never changes the verdict, exit code or counts. Default false (section on).",
+      type: "boolean",
+      "x-cli": ["--no-weak-text-warning"]
+    },
     redact: {
       type: "object",
       additionalProperties: false,
@@ -3281,11 +3605,11 @@ function matchesType(type, value) {
   if (type === "object") return !!value && typeof value === "object" && !Array.isArray(value);
   return typeof value === type;
 }
-function check(schema, value, where, errors) {
+function check2(schema, value, where, errors) {
   const label = where || "the config";
   if (schema.anyOf) {
     const branch = schema.anyOf.find((s) => !s.type || matchesType(s.type, value));
-    if (branch) check(branch, value, where, errors);
+    if (branch) check2(branch, value, where, errors);
     else errors.push(`'${label}' must be a state list or a states/auto mapping.`);
     return;
   }
@@ -3318,7 +3642,7 @@ function check(schema, value, where, errors) {
       const duplicate = value.find((item, index) => value.indexOf(item) !== index);
       if (duplicate !== void 0) errors.push(`'${label}' lists ${show(duplicate)} more than once.`);
     }
-    if (schema.items) value.forEach((item, index) => check(schema.items, item, `${label}[${index}]`, errors));
+    if (schema.items) value.forEach((item, index) => check2(schema.items, item, `${label}[${index}]`, errors));
   }
   if (schema.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
     const properties = schema.properties ?? {};
@@ -3329,10 +3653,10 @@ function check(schema, value, where, errors) {
       if (step.action === "press" !== Object.hasOwn(step, "key")) errors.push(`'${label}' needs key only for press actions.`);
     }
     for (const [key, child] of Object.entries(value)) {
-      if (schema.propertyNames) check(schema.propertyNames, key, `${label} key`, errors);
+      if (schema.propertyNames) check2(schema.propertyNames, key, `${label} key`, errors);
       const childWhere = where ? `${where}.${key}` : key;
-      if (Object.hasOwn(properties, key)) check(properties[key], child, childWhere, errors);
-      else if (schema.additionalProperties && typeof schema.additionalProperties === "object") check(schema.additionalProperties, child, childWhere, errors);
+      if (Object.hasOwn(properties, key)) check2(properties[key], child, childWhere, errors);
+      else if (schema.additionalProperties && typeof schema.additionalProperties === "object") check2(schema.additionalProperties, child, childWhere, errors);
       else if (schema.additionalProperties === false) {
         const suggestion = suggestKey(key, known);
         errors.push(`unknown key '${childWhere}'${suggestion ? ` \u2014 did you mean '${where ? `${where}.` : ""}${suggestion}'?` : ` \u2014 known keys${where ? ` under '${where}'` : ""}: ${known.join(", ")}.`}`);
@@ -3343,7 +3667,7 @@ function check(schema, value, where, errors) {
 function validateConfig(value, schema = CONFIG_SCHEMA) {
   if (value === null || value === void 0) return [];
   const errors = [];
-  check(schema, value, "", errors);
+  check2(schema, value, "", errors);
   return errors;
 }
 function configProblems(text) {
@@ -3361,6 +3685,7 @@ var CONFIG_WIRING = {
   changedSince: { flag: "--changed-since", commands: scan, default: null },
   screenshots: { flag: "--screenshots", commands: scan, default: false },
   noScreenshots: { flag: "--no-screenshots", commands: scan, default: false },
+  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, reason: "Advisory section only; never changes the verdict, exit code or counts." },
   "redact.selectors": { flag: "--redact-selector", commands: scan, default: [] },
   keyboard: { flag: "--keyboard", commands: scan, default: false },
   keyboardBudget: { flag: "--keyboard-budget", commands: scan, default: 100 },
@@ -3508,7 +3833,7 @@ function loadEffectiveConfig(command, argv2 = [], io = {}) {
     else if (schema.type === "boolean" && key !== "modelFixes") text ??= "true";
     else if (text === void 0) text = argv2[++i];
     if (text === void 0) throw new Error(`${name} needs a value.`);
-    if (["screenshots", "noScreenshots", "ignoreRobots", "autoInteractions", "keyboard"].includes(key) && token.includes("=")) throw new Error(`${name} takes no value.`);
+    if (["screenshots", "noScreenshots", "noWeakTextWarning", "ignoreRobots", "autoInteractions", "keyboard"].includes(key) && token.includes("=")) throw new Error(`${name} takes no value.`);
     let value = key === "interactions" ? (() => {
       const inline = /^[\[{]/.test(text.trim());
       const source = inline ? "--interactions" : text;
@@ -4545,16 +4870,16 @@ async function runLoginScript(endpoint, origin, auth, contextOptions) {
     });
   });
 }
-async function passesAuthCheck(page, check2, status) {
+async function passesAuthCheck(page, check3, status) {
   try {
     if (status === null || status >= 400) return false;
-    if (check2.mustNotRedirectTo) {
-      const forbidden = new URL(check2.mustNotRedirectTo, page.url());
+    if (check3.mustNotRedirectTo) {
+      const forbidden = new URL(check3.mustNotRedirectTo, page.url());
       const actual = new URL(page.url());
       if (actual.origin === forbidden.origin && (actual.pathname === forbidden.pathname || actual.pathname.startsWith(forbidden.pathname.replace(/\/$/, "") + "/"))) return false;
     }
-    if (check2.mustHaveSelector && await page.locator(check2.mustHaveSelector).count() === 0) return false;
-    if (check2.mustNotHaveSelector && await page.locator(check2.mustNotHaveSelector).count() > 0) return false;
+    if (check3.mustHaveSelector && await page.locator(check3.mustHaveSelector).count() === 0) return false;
+    if (check3.mustNotHaveSelector && await page.locator(check3.mustNotHaveSelector).count() > 0) return false;
     return true;
   } catch {
     return false;
@@ -7463,7 +7788,7 @@ async function collectInputs(dir, warn, omitImages = false) {
     const file = path10.join(dir, name);
     if (await regularFile(file)) files.push({ path: `scan/${name}`, data: await readFile5(file), source: "copied" });
   }
-  for (const [sub, pattern, check2] of [
+  for (const [sub, pattern, check3] of [
     ["engines", ENGINE_FILE, (data) => {
       try {
         JSON.parse(Buffer.from(data).toString("utf8"));
@@ -7484,7 +7809,7 @@ async function collectInputs(dir, warn, omitImages = false) {
         continue;
       }
       const data = await readFile5(file);
-      if (!check2(data)) {
+      if (!check3(data)) {
         warn(`Skipped ${sub}/${name}: unexpected content.`);
         continue;
       }
@@ -8425,7 +8750,7 @@ function parseTrendArgs(argv2) {
   if (!options.dir) return { ok: false, error: "Pass the directory of evidence packs: a11ygate trend <dir>." };
   return { ok: true, options };
 }
-var isRecord2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var isRecord3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var optionalString = (v) => v === void 0 || v === null || typeof v === "string";
 function parseManifest(text) {
   let m;
@@ -8434,18 +8759,18 @@ function parseManifest(text) {
   } catch {
     return "not valid JSON.";
   }
-  if (!isRecord2(m)) return "field (top level) must be a JSON object.";
+  if (!isRecord3(m)) return "field (top level) must be a JSON object.";
   if (m.tool !== "a11ygate") return 'field tool must be "a11ygate".';
   if (m.kind !== "evidence-pack") return 'field kind must be "evidence-pack".';
   if (m.schemaVersion !== 1) return "field schemaVersion must be 1.";
   const { timestamps, commit, files } = m;
-  if (!isRecord2(timestamps)) return "field timestamps must be an object.";
+  if (!isRecord3(timestamps)) return "field timestamps must be an object.";
   for (const key of ["scannedAt", "packedAt"]) if (!optionalString(timestamps[key])) return `field timestamps.${key} must be a string.`;
-  if (!isRecord2(commit)) return "field commit must be an object.";
+  if (!isRecord3(commit)) return "field commit must be an object.";
   if (!optionalString(commit.sha)) return "field commit.sha must be a string.";
   if (!Array.isArray(files)) return "field files must be a list.";
   for (const [index, f] of files.entries()) {
-    if (!isRecord2(f)) return `field files[${index}] must be an object.`;
+    if (!isRecord3(f)) return `field files[${index}] must be an object.`;
     if (typeof f.path !== "string") return `field files[${index}].path must be a string.`;
     if (typeof f.sha256 !== "string") return `field files[${index}].sha256 must be a string.`;
   }
@@ -8458,16 +8783,16 @@ function parseManifest(text) {
 function scanReportProblem(report) {
   if (typeof report.startUrl !== "string") return "field startUrl must be a string";
   if (typeof report.verdict !== "string") return "field verdict must be a string";
-  if (!isRecord2(report.counts)) return "field counts must be an object";
+  if (!isRecord3(report.counts)) return "field counts must be an object";
   if (typeof report.counts.pagesScanned !== "number") return "field counts.pagesScanned must be a number";
   for (const [index, p] of report.pages.entries()) {
-    if (!isRecord2(p)) return `field pages[${index}] must be an object`;
+    if (!isRecord3(p)) return `field pages[${index}] must be an object`;
     if (typeof p.url !== "string") return `field pages[${index}].url must be a string`;
     if (!optionalString(p.finalUrl)) return `field pages[${index}].finalUrl must be a string`;
     if (!optionalString(p.scanStatus)) return `field pages[${index}].scanStatus must be a string`;
   }
   if (report.engines !== void 0) {
-    if (!isRecord2(report.engines)) return "field engines must be an object";
+    if (!isRecord3(report.engines)) return "field engines must be an object";
     if (!Array.isArray(report.engines.used)) return "field engines.used must be a list";
     if (!Array.isArray(report.engines.errored)) return "field engines.errored must be a list";
   }
@@ -8501,7 +8826,7 @@ function scanReportFieldHint(text) {
   } catch {
     return "not valid JSON";
   }
-  if (!isRecord2(value)) return "field (top level) must be a JSON object";
+  if (!isRecord3(value)) return "field (top level) must be a JSON object";
   if (value.tool !== "a11ygate") return 'field tool must be "a11ygate"';
   if (value.kind !== "site-scan") return 'field kind must be "site-scan"';
   for (const key of ["pages", "findings"]) if (!Array.isArray(value[key])) return `field ${key} must be a list`;
@@ -10502,7 +10827,7 @@ var DRAFT_LIMITS = {
 };
 
 // lib/modelfix/validate.ts
-var PLACEHOLDER2 = "TODO(a11ygate)";
+var PLACEHOLDER3 = "TODO(a11ygate)";
 var NAME_ATTRS = ["alt", "aria-label", "aria-labelledby", "aria-description", "aria-describedby", "title", "label"];
 var NAME_ATTR = new RegExp(`(?:^|[\\s<])(${NAME_ATTRS.join("|")})\\s*=\\s*("[^"]*"|'[^']*'|\\{[^}]*\\}|[^\\s>]+)`, "gi");
 var PRESENTATION_ATTR = /(?:^|[\s<])(style|class|className|color|bgcolor|background)\s*=\s*("[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+)/gi;
@@ -10515,7 +10840,7 @@ function attrValues(text, pattern) {
   }
   return values;
 }
-function visibleText(text) {
+function visibleText2(text) {
   return text.replace(/<!--[\s\S]*?-->/g, " ").replace(/\{\/\*[\s\S]*?\*\/\}/g, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 function presentation(text) {
@@ -10523,14 +10848,14 @@ function presentation(text) {
 }
 function requiredReviewFlags(original, replacement) {
   const flags = /* @__PURE__ */ new Set(["model-drafted"]);
-  const nameFlag = (text) => text.includes(PLACEHOLDER2) ? "placeholder-accessible-name" : "generated-accessible-name";
+  const nameFlag = (text) => text.includes(PLACEHOLDER3) ? "placeholder-accessible-name" : "generated-accessible-name";
   const before = attrValues(original, NAME_ATTR);
   for (const [name, values] of attrValues(replacement, NAME_ATTR)) {
     const previous = before.get(name) ?? [];
     for (const value of values) if (!previous.includes(value)) flags.add(nameFlag(value));
   }
-  const textBefore = visibleText(original);
-  const textAfter = visibleText(replacement);
+  const textBefore = visibleText2(original);
+  const textAfter = visibleText2(replacement);
   if (textBefore !== textAfter) {
     flags.add("visible-text-changed");
     flags.add(nameFlag(textAfter));
@@ -10565,7 +10890,7 @@ var PROVIDER_LIMITS = {
   /** Longest cooldown honoured from a provider signal. */
   maxCooldownMs: 24 * 60 * 60 * 1e3
 };
-var PLACEHOLDER3 = "TODO(a11ygate)";
+var PLACEHOLDER4 = "TODO(a11ygate)";
 var NAME_RULE = /^(image-alt|aria-[a-z]+-name)$/;
 var DENIED_PATH = [
   /(^|\/)\.env(\.|$)/i,
@@ -10612,7 +10937,7 @@ var SYSTEM_PROMPT = [
   'Reply with JSON only: {"replacement": string[], "rationale": string}.',
   '"replacement" replaces every line of the snippet; keep indentation and keep all other attributes and text.',
   "Do not add scripts, event handlers, comments that suppress checks, aria-hidden, or hidden content.",
-  `Never write alt, aria-label, title or visible wording yourself. For image-alt and accessible-name rules use a placeholder value that starts with "${PLACEHOLDER3}:" so a person writes the text.`,
+  `Never write alt, aria-label, title or visible wording yourself. For image-alt and accessible-name rules use a placeholder value that starts with "${PLACEHOLDER4}:" so a person writes the text.`,
   "For color-contrast change only colour values, and only when the snippet contains them.",
   '"rationale" is one short plain-text sentence.'
 ].join("\n");
@@ -10663,7 +10988,7 @@ function parseJson(text) {
     return null;
   }
 }
-function isRecord3(value) {
+function isRecord4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function unfence(text) {
@@ -10672,7 +10997,7 @@ function unfence(text) {
 }
 function draftFromModelText(text, request) {
   const body = parseJson(unfence(text));
-  if (!isRecord3(body)) throw new ProviderError("invalid-output", "model reply is not a JSON object", { rejection: "schema" });
+  if (!isRecord4(body)) throw new ProviderError("invalid-output", "model reply is not a JSON object", { rejection: "schema" });
   const { replacement, rationale } = body;
   if (!Array.isArray(replacement) || !replacement.every((line) => typeof line === "string") || typeof rationale !== "string") {
     throw new ProviderError("invalid-output", "model reply does not match the schema", { rejection: "schema" });
@@ -10768,8 +11093,8 @@ function groqAdapter(options = {}) {
         throw httpError("groq", response.status, retryAfterMs, false, false);
       }
       const body = parseJson(await readCapped(response));
-      const choice = isRecord3(body) && Array.isArray(body.choices) ? body.choices[0] : null;
-      const content = isRecord3(choice) && isRecord3(choice.message) ? choice.message.content : null;
+      const choice = isRecord4(body) && Array.isArray(body.choices) ? body.choices[0] : null;
+      const content = isRecord4(choice) && isRecord4(choice.message) ? choice.message.content : null;
       if (typeof content !== "string") throw new ProviderError("invalid-output", "groq: unexpected response shape", { rejection: "schema" });
       return draftFromModelText(content, request);
     }
@@ -10782,15 +11107,15 @@ function maxOf(...values) {
 var GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 var GEMINI_MODEL = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 function geminiRetryDelay(body) {
-  const error = isRecord3(body) && isRecord3(body.error) ? body.error : null;
+  const error = isRecord4(body) && isRecord4(body.error) ? body.error : null;
   const details = error && Array.isArray(error.details) ? error.details : [];
   for (const detail of details) {
-    if (isRecord3(detail) && typeof detail.retryDelay === "string") return parseDuration(detail.retryDelay);
+    if (isRecord4(detail) && typeof detail.retryDelay === "string") return parseDuration(detail.retryDelay);
   }
   return null;
 }
 function geminiErrorText(body) {
-  const error = isRecord3(body) && isRecord3(body.error) ? body.error : null;
+  const error = isRecord4(body) && isRecord4(body.error) ? body.error : null;
   return error ? `${String(error.status ?? "")} ${String(error.message ?? "")}` : "";
 }
 function geminiAdapter(options = {}) {
@@ -10831,9 +11156,9 @@ function geminiAdapter(options = {}) {
         throw httpError("gemini", response.status, retryAfterMs, quota, regionBlocked);
       }
       const body = parseJson(await readCapped(response));
-      const candidate = isRecord3(body) && Array.isArray(body.candidates) ? body.candidates[0] : null;
-      const parts = isRecord3(candidate) && isRecord3(candidate.content) && Array.isArray(candidate.content.parts) ? candidate.content.parts : null;
-      const text = parts?.map((part) => isRecord3(part) && typeof part.text === "string" ? part.text : "").join("") ?? null;
+      const candidate = isRecord4(body) && Array.isArray(body.candidates) ? body.candidates[0] : null;
+      const parts = isRecord4(candidate) && isRecord4(candidate.content) && Array.isArray(candidate.content.parts) ? candidate.content.parts : null;
+      const text = parts?.map((part) => isRecord4(part) && typeof part.text === "string" ? part.text : "").join("") ?? null;
       if (!text) throw new ProviderError("invalid-output", "gemini: unexpected response shape", { rejection: "schema" });
       return draftFromModelText(text, request);
     }
@@ -10843,11 +11168,11 @@ var CLOUDFLARE_BASE = "https://api.cloudflare.com/client/v4/accounts/";
 var CLOUDFLARE_ACCOUNT = /^[a-f0-9]{32}$/;
 var CLOUDFLARE_MODEL = /^@cf\/[a-z0-9-]+\/[a-z0-9._-]+$/i;
 function cloudflareErrors(body) {
-  const errors = isRecord3(body) && Array.isArray(body.errors) ? body.errors : [];
+  const errors = isRecord4(body) && Array.isArray(body.errors) ? body.errors : [];
   const codes = [];
   let text = "";
   for (const error of errors) {
-    if (!isRecord3(error)) continue;
+    if (!isRecord4(error)) continue;
     if (typeof error.code === "number") codes.push(error.code);
     if (typeof error.message === "string") text += ` ${error.message}`;
   }
@@ -10894,7 +11219,7 @@ function cloudflareAdapter(options = {}) {
         throw httpError("cloudflare", response.status, retryAfterMs, quota, regionBlocked);
       }
       const body = parseJson(await readCapped(response));
-      const result = isRecord3(body) && isRecord3(body.result) ? body.result : null;
+      const result = isRecord4(body) && isRecord4(body.result) ? body.result : null;
       const content = result?.response;
       if (typeof content !== "string") throw new ProviderError("invalid-output", "cloudflare: unexpected response shape", { rejection: "schema" });
       return draftFromModelText(content, request);
@@ -11019,7 +11344,7 @@ async function doctorChecks(options = {}, io = {}) {
   const engines = effective.values.engines;
   const model = effectiveModelFixConfig(effective, env);
   const findings = [];
-  const add = (check2, status, message) => findings.push({ check: check2, status, message, link: GUIDE + sections[check2] });
+  const add = (check3, status, message) => findings.push({ check: check3, status, message, link: GUIDE + sections[check3] });
   add("config", problems.length ? "fail" : config2 === null ? "skipped" : "pass", config2 === null && !problems.length ? "No .a11ygate.yml; defaults apply." : problems.length ? `.a11ygate.yml has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.join(" ")} See ${SCHEMA_PATH}; run a11ygate config validate after fixing.` : `.a11ygate.yml is valid against ${SCHEMA_PATH}.`);
   const target = effective.values.ciTarget;
   if (target) {
@@ -11286,6 +11611,10 @@ function group(results) {
 }
 function scopedFindings(results) {
   return results.flatMap((r) => findingsFromResults([r]).map((f) => ({ ...f, fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint + "|scope:" + scanPageKey(r.url) })));
+}
+function gateFingerprint(ruleId, selector, url) {
+  const fp = fingerprint(ruleId, selector, url);
+  return scanPageKey(url) === pagePath(url) ? fp : fp + "|scope:" + scanPageKey(url);
 }
 function compareScans(current, baseline) {
   const next = group(current), base = group(baseline ?? []);
@@ -12167,9 +12496,9 @@ var LICENSE_RETRY_BACKOFF_MS = LICENSE_CACHE_TTL_MS;
 var LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
 var LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1e3;
 var LICENSE_VERIFY_TIMEOUT_MS = 5e3;
-var PLACEHOLDER4 = /REPLACE/i;
+var PLACEHOLDER5 = /REPLACE/i;
 function isPlaceholder(value) {
-  return value.trim() === "" || PLACEHOLDER4.test(value);
+  return value.trim() === "" || PLACEHOLDER5.test(value);
 }
 function isConfigured(config2 = TIERS_CONFIG) {
   return config2.tiers.length > 0 && config2.tiers.every((tier) => !isPlaceholder(tier.gumroadProductId) && !isPlaceholder(tier.checkoutUrl));
@@ -12812,7 +13141,9 @@ function reportJson(input) {
         fixed: input.diff.fixedFindings.map(findingJson),
         stillOpen: input.diff.stillOpen.map(findingJson),
         unassessed: (input.diff.unassessed ?? []).map(findingJson)
-      }
+      },
+      // Additive, advisory and only present when warnings exist; never part of verdict or counts.
+      ...input.weakText.length ? { weakText: { advisory: true, notice: WEAK_TEXT_NOTICE, warnings: input.weakText } } : {}
     },
     null,
     2
@@ -12965,6 +13296,12 @@ ${debugDetail(error)}`);
   const diff = compareScans(current.results, baselineResults);
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === "INCOMPLETE" ? "Missing, failed or materially incomparable scan coverage prevents a regression PASS." : verdictReason(diff.newFindings, options.threshold);
+  const weakText = options.noWeakTextWarning ? [] : collectWeakText({
+    reported: [...diff.newFindings, ...diff.stillOpen],
+    fixed: diff.fixedFindings,
+    passes: namePassNodes(currentRead.documents),
+    fingerprintOf: gateFingerprint
+  });
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();
@@ -12976,9 +13313,10 @@ ${debugDetail(error)}`);
     generatedAt,
     reason,
     manualChecks,
-    synthetic: current.synthetic || baselineSynthetic
+    synthetic: current.synthetic || baselineSynthetic,
+    weakText
   });
-  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic });
+  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic, weakText });
   if (options.updateBaseline) {
     if (diff.coverage?.status === "incomplete") {
       stderr("Refusing baseline update: scan coverage is incomplete. Existing baseline is unchanged.\n");
