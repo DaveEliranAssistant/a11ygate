@@ -102,7 +102,7 @@ Commenting needs `issues: write` so the token can create an issue comment on the
 
 ## Weak accessible text (advisory)
 
-The summary and the pull request comment can include a "Weak accessible text (advisory)" section. It lists name-type findings (for example `image-alt`, `link-name`, `button-name`) whose element has a placeholder or generic accessible name such as `image`, `click here` or `img_1234.png`, including elements whose baseline finding is now fixed. It is deterministic and text-only. It never changes the verdict, the exit code or the counts. To turn it off, set `noWeakTextWarning: true` in `.a11ygate.yml` or `A11YGATE_NO_WEAK_TEXT_WARNING=true` in the step environment. See [docs/weak-text-warning.md](../docs/weak-text-warning.md).
+The summary and the pull request comment can include a "Weak accessible text (advisory)" section. It lists name-type findings (for example `image-alt`, `link-name`, `button-name`) whose element has a placeholder or generic accessible name such as `image`, `click here` or `img_1234.png`, including elements whose baseline finding is now fixed. It is deterministic and text-only, lists at most 25 names, and never changes the verdict, the exit code, the counts or the CLI output the Action reads. If the comment must be cut to fit GitHub, it keeps its closing disclaimers. To turn it off, set `noWeakTextWarning: true` in `.a11ygate.yml` (there is no environment variable for it). See [docs/weak-text-warning.md](../docs/weak-text-warning.md).
 
 ## Suggested changes
 

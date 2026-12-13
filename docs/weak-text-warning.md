@@ -26,27 +26,40 @@ Only axe rules about missing names are in scope: `image-alt`, `input-image-alt`,
 2. **Elements whose finding disappeared**: a baseline finding that is now reported as fixed. The same element
    (the same A11yGate fingerprint: rule, normalised selector and page) is looked up in the current axe JSON's
    `passes` array, and its new name is checked. axe-core and `@axe-core/playwright` include `passes` by
-   default. If your current JSON has no `passes` (for example, you removed it to save space), this part is
-   skipped.
+   default. `a11ygate scan` keeps a bounded copy of the name-rule `passes` in its JSON report
+   (`results[].passes`: at most 100 nodes per page, snippets cut to 300 characters, redacted like the rest of
+   the report), so `a11ygate ci --current a11ygate-scan.json --baseline <older a11ygate-scan.json>` works too.
+   If your current JSON has no `passes` (for example, you removed it to save space), this part is skipped.
 
 The name is read from the snippet in this order: `aria-label`, `alt` (img, area, input type=image),
 `value` (input buttons), the `<title>` of an `<svg>`, the visible text (including the `alt` of inner images,
-skipping `aria-hidden` content), then `title`. When the name cannot be read from the snippet alone, for
-example `aria-labelledby`, `<label for>` or truncated markup, nothing is reported.
+skipping `aria-hidden` content), then `title`. The reader stays quiet (nothing is reported) when the snippet
+alone cannot settle the name:
+
+- `aria-labelledby` on the element, or a form field (`input`, `select`, `textarea`) without `aria-label`,
+  since a `<label>` elsewhere in the page may name it;
+- inner content that changes the name in ways a text reader cannot follow: hidden content (`hidden`,
+  inline `display`/`visibility` styles, `sr-only`/`visually-hidden` classes), nested `aria-label`,
+  `aria-labelledby` or `role`, and embedded controls;
+- visible text from a cut-off snippet (axe shortens long markup). A name from the start tag (`aria-label`,
+  `alt`, `value`) is still used when the start tag itself is complete.
 
 A name is flagged only when the **whole** name matches one of these:
 
 | Kind | Examples | Why it is shown |
 | --- | --- | --- |
-| generic | `image`, `icon`, `logo`, `button`, `link`, `graphic`, `spacer`, `alt text` | names the kind of element, not its content or purpose |
+| generic | `image`, `photo`, `icon`, `logo` on an image; `button`, `btn` on a button; `link` on a link; `text field`, `dropdown` on a field; `spacer`, `alt text` on anything | names the kind of element, not its content or purpose |
 | vague-link | `click here`, `here`, `more`, `read more`, `learn more` | does not say where the link goes or what the control does |
-| placeholder | `TODO`, `TBD`, `TODO: …`, `lorem ipsum …`, `untitled`, `test`, `asdf`, `undefined`, `null`, `N/A`, `insert alt text here` | looks like placeholder or test text |
-| file-name | `img_1234.png`, `DSC01234`, `PXL_2026…`, a long hex hash, alt equal to the image's own file name | looks like a file name |
+| placeholder | whole names `TODO`, `TBD`, `lorem ipsum`, `untitled`, `test`, `asdf`, `undefined`, `null`, `N/A`; phrase patterns: a name starting with `TODO:`/`FIXME(`/`lorem ipsum dolor`, or containing `insert alt text here`/`alt text goes here` | looks like placeholder or test text |
+| file-name | `img_1234.png`, `DSC01234`, `PXL_2026…`, a long hex hash, alt equal to the image's own file name when that name looks machine-made (has a digit, `_`, `-` or `.`) | looks like a file name |
 | no-letters | `...`, `!!!`, `×`, `→`, an emoji alone | no letters or digits |
 | element-type | the element's own tag or role, for example `iframe` on an iframe or `dialog` on a dialog | repeats what assistive technology already announces |
 
 Longer names that only contain such a word are not flagged: `Read more about pricing`, `Company logo: Acme`,
-`Todo list`, `Search`, `Add to cart`, `Close` and `Menu` all pass.
+`Todo list`, `Lorem Ipsum generator`, `Search`, `Add to cart`, `Close` and `Menu` all pass. A word that names
+a kind of element is only flagged on that kind: `Photo` on a camera-mode button, `Link` in an editor toolbar
+or `Input` on a source selector are purpose labels and pass. An image whose alt is `Café` passes even if the
+file is `cafe.jpg`.
 
 ## Example
 
@@ -55,22 +68,32 @@ Longer names that only contain such a word are not flagged: `Read more about pri
 
 Advisory only: this section never changes the verdict, exit code or counts. A deterministic text heuristic flagged accessible names that look like placeholders or generic words. It reads text only and cannot judge images, visual design or page context, so a person should confirm each item.
 
+Flagged accessible names: 2.
+
 - **image-alt** on `http://127.0.0.1:4173/products` — `img.hero` — finding no longer reported; current name (alt) is "image": repeats the element type or role, which assistive technology already announces.
 - **link-name** on `http://127.0.0.1:4173/products` — `a.pricing` — finding no longer reported; current name (text) is "click here": vague on its own; it does not say where the link goes or what the control does.
 ```
 
-The JSON result (`--json`) gets an additive `weakText` object (`advisory: true`, `notice`, `warnings[]`) only
-when something is flagged. Existing fields are unchanged.
+The JSON result (`--json`) gets an additive `weakText` object (`advisory: true`, `notice`, `total`,
+`warnings[]` and, past 200 warnings, `omitted`) only when something is flagged. Existing fields are unchanged.
+
+## Size limits
+
+- The Markdown section lists at most 25 names, then says how many more there are. The JSON keeps the first 200.
+- When `--markdown <file>` is given (the Action always does this), the CLI's stdout carries the summary
+  without this section, so stdout size, and the Action's child-process status, never depend on it.
+- If a PR comment must be cut to fit GitHub's limit, it is cut at a whole line and always keeps the closing
+  disclaimers. If the cut removes this section, one line with the number of flagged names is kept instead.
 
 ## Turning it off
 
 It is on by default. Any one of these turns it off for the `ci` gate and the Action:
 
 - `.a11ygate.yml`: `noWeakTextWarning: true`
-- environment: `A11YGATE_NO_WEAK_TEXT_WARNING=true`
 - flag: `a11ygate ci --no-weak-text-warning`
 
-The usual precedence applies: flag > environment > YAML > default (see [configuration](configuration.md)).
+The flag wins over YAML (see [configuration](configuration.md)). There is deliberately no environment
+variable for this switch.
 
 ## Known limits
 
@@ -81,7 +104,9 @@ The usual precedence applies: flag > environment > YAML > default (see [configur
   language (letters are matched with Unicode classes), but weak names in other languages, such as Hebrew
   `לחץ כאן`, are not detected either.
 - Names that come from elsewhere in the page (`aria-labelledby`, `<label for>`, `document-title`) are not
-  read. Truncated snippets are skipped.
+  read. Snippets with hidden or nested-name content, and cut-off visible text, are skipped, so some weak
+  names are missed.
 - Elements whose finding disappeared are checked only when the current axe JSON contains `passes`, and only
   when the element keeps the same fingerprint. Hiding or removing an element is not judged here.
-- `a11ygate scan` reports do not include this section: the scanner does not keep axe `passes`.
+- The section is part of the `ci` gate summary and the PR comment. The `a11ygate scan` and `a11ygate report`
+  Markdown/HTML reports do not render it; pass the scan JSON to `a11ygate ci` to see it.
