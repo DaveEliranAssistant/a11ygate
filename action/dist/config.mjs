@@ -855,7 +855,7 @@ var CONFIG_WIRING = {
   changedSince: { flag: "--changed-since", commands: scan, default: null },
   screenshots: { flag: "--screenshots", commands: scan, default: false },
   noScreenshots: { flag: "--no-screenshots", commands: scan, default: false },
-  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, reason: "Advisory section only; never changes the verdict, exit code or counts." },
+  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, noEnv: true, reason: "Advisory section only; never changes the verdict, exit code or counts." },
   "redact.selectors": { flag: "--redact-selector", commands: scan, default: [] },
   keyboard: { flag: "--keyboard", commands: scan, default: false },
   keyboardBudget: { flag: "--keyboard-budget", commands: scan, default: 100 },
@@ -959,7 +959,7 @@ function loadEffectiveConfig(command, argv = [], io = {}) {
       sources[key] = CONFIG_FILE;
     }
     if (!wiring.flag) continue;
-    for (const name of [...wiring.env ?? [], configEnvName(key)]) {
+    for (const name of [...wiring.env ?? [], ...wiring.noEnv ? [] : [configEnvName(key)]]) {
       const text = env[name];
       if (text === void 0 || text === "") continue;
       const value2 = decode(text.trim(), schemaAt(key));

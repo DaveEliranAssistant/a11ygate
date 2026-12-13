@@ -1137,6 +1137,8 @@ var WEAK_TEXT_RULES = [
   "svg-img-alt"
 ];
 var RULES = new Set(WEAK_TEXT_RULES);
+var WEAK_TEXT_MAX_ROWS = 25;
+var WEAK_TEXT_MAX_JSON = 200;
 var WEAK_TEXT_NOTICE = "Advisory only: this section never changes the verdict, exit code or counts. A deterministic text heuristic flagged accessible names that look like placeholders or generic words. It reads text only and cannot judge images, visual design or page context, so a person should confirm each item.";
 var WEAK_TEXT_WHY = {
   generic: "a generic word that names the kind of element, not its content or purpose",
@@ -1146,46 +1148,28 @@ var WEAK_TEXT_WHY = {
   "no-letters": "has no letters or digits, so assistive technology announces symbols or nothing useful",
   "element-type": "repeats the element type or role, which assistive technology already announces"
 };
-var GENERIC = /* @__PURE__ */ new Set([
-  "image",
-  "images",
-  "img",
-  "picture",
-  "pic",
-  "photo",
-  "photograph",
-  "graphic",
-  "icon",
-  "logo",
-  "thumbnail",
-  "spacer",
-  "button",
-  "btn",
-  "link",
-  "hyperlink",
-  "input",
-  "field",
-  "text field",
-  "textbox",
-  "text box",
-  "form field",
-  "dropdown",
-  "drop down",
-  "element",
-  "svg",
-  "iframe",
-  "frame",
-  "object",
-  "graphic image",
-  "image link",
-  "link image",
-  "icon image",
-  "image icon",
-  "alt",
-  "alt text",
-  "aria label",
-  "aria-label"
+var GENERIC_BY_KIND = /* @__PURE__ */ new Map([
+  ["image", /* @__PURE__ */ new Set([
+    "image",
+    "images",
+    "img",
+    "picture",
+    "pic",
+    "photo",
+    "photograph",
+    "graphic",
+    "icon",
+    "logo",
+    "thumbnail",
+    "graphic image",
+    "icon image",
+    "image icon"
+  ])],
+  ["button", /* @__PURE__ */ new Set(["button", "btn"])],
+  ["link", /* @__PURE__ */ new Set(["link", "hyperlink", "image link", "link image"])],
+  ["field", /* @__PURE__ */ new Set(["field", "text field", "textbox", "text box", "form field", "dropdown", "drop down"])]
 ]);
+var GENERIC_ANY = /* @__PURE__ */ new Set(["spacer", "element", "svg", "iframe", "object", "alt", "alt text", "aria label", "aria-label"]);
 var VAGUE = /* @__PURE__ */ new Set([
   "click here",
   "here",
@@ -1236,7 +1220,7 @@ var PLACEHOLDER = /* @__PURE__ */ new Set([
   "change me"
 ]);
 var PLACEHOLDER_PATTERNS = [
-  /\blorem ipsum\b/,
+  /^lorem ipsum dolor\b/,
   /^(todo|fixme|tbd|xxx)\s*[:(]/,
   /\btodo\(a11ygate\)/,
   /\b(insert|add|enter|put|your|write)( an?| the)? (alt( text)?|label|description|caption|title|name)( text)? here\b/,
@@ -1248,20 +1232,64 @@ var FILE_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|tiff?|heic)$/i;
 var CAMERA_NAME = /^(img|image|dsc|dscn|dscf|dcim|pxl|pic|photo|screenshot|screen shot|capture|untitled|file|banner|hero|icon|logo)[-_ ]?\d{2,}[\w-]*$/i;
 var HASHY = /^[a-f0-9]{16,}$/i;
 var LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
-var TAG_WORDS = {
-  a: ["link", "anchor"],
-  area: ["area", "link"],
-  button: ["button"],
-  img: ["img", "image"],
-  input: ["input"],
-  select: ["select", "combobox", "listbox"],
-  svg: ["svg", "graphic"],
-  iframe: ["iframe", "frame"],
-  frame: ["frame"],
-  object: ["object"],
-  summary: ["summary"],
-  textarea: ["textarea"]
-};
+var FILE_STEM = /[\d_.-]/;
+var TAG_WORDS = /* @__PURE__ */ new Map([
+  ["a", ["link", "anchor"]],
+  ["area", ["area", "link"]],
+  ["button", ["button"]],
+  ["img", ["img", "image"]],
+  ["input", ["input"]],
+  ["select", ["select", "combobox", "listbox"]],
+  ["svg", ["svg", "graphic"]],
+  ["iframe", ["iframe", "frame"]],
+  ["frame", ["frame"]],
+  ["object", ["object"]],
+  ["summary", ["summary"]],
+  ["textarea", ["textarea"]]
+]);
+var KIND_BY_TAG = /* @__PURE__ */ new Map([
+  ["img", "image"],
+  ["svg", "image"],
+  ["object", "image"],
+  ["picture", "image"],
+  ["canvas", "image"],
+  ["a", "link"],
+  ["area", "link"],
+  ["button", "button"],
+  ["summary", "button"],
+  ["input", "field"],
+  ["select", "field"],
+  ["textarea", "field"]
+]);
+var KIND_BY_ROLE = /* @__PURE__ */ new Map([
+  ["img", "image"],
+  ["image", "image"],
+  ["graphics-document", "image"],
+  ["graphics-symbol", "image"],
+  ["link", "link"],
+  ["button", "button"],
+  ["menuitem", "button"],
+  ["tab", "button"],
+  ["switch", "button"],
+  ["textbox", "field"],
+  ["searchbox", "field"],
+  ["combobox", "field"],
+  ["listbox", "field"],
+  ["spinbutton", "field"]
+]);
+function elementKind(context2) {
+  if (context2.kind) return context2.kind;
+  const role = context2.role?.toLowerCase();
+  if (role && KIND_BY_ROLE.has(role)) return KIND_BY_ROLE.get(role);
+  const tag = context2.tag?.toLowerCase();
+  if (!tag) return null;
+  if (tag === "input") {
+    const type = context2.type?.toLowerCase() ?? "";
+    if (type === "image") return "image";
+    if (["button", "submit", "reset"].includes(type)) return "button";
+  }
+  return KIND_BY_TAG.get(tag) ?? null;
+}
 function normalizeName(text) {
   return text.normalize("NFKC").replace(/\s+/g, " ").trim();
 }
@@ -1272,18 +1300,22 @@ function weakTextReason(text, context2 = {}) {
   const lower = name.toLowerCase();
   const bare = lower.replace(/^[\s"'“”‘’«»([{]+|[\s"'“”‘’«»)\]}.,:;!?…]+$/gu, "").replace(/\s+/g, " ");
   if (!bare) return "no-letters";
-  const tag = context2.tag?.toLowerCase();
-  const role = context2.role?.toLowerCase();
-  if (tag && (TAG_WORDS[tag] ?? [tag]).includes(bare) || role && bare === role) return "element-type";
+  const tag = typeof context2.tag === "string" ? context2.tag.toLowerCase() : void 0;
+  const role = typeof context2.role === "string" ? context2.role.toLowerCase() : void 0;
+  if (tag && (TAG_WORDS.get(tag) ?? [tag]).includes(bare) || role && bare === role) return "element-type";
   if (PLACEHOLDER.has(bare) || PLACEHOLDER_PATTERNS.some((re) => re.test(bare))) return "placeholder";
   if (VAGUE.has(bare)) return "vague-link";
-  if (GENERIC.has(bare)) return "generic";
+  if (GENERIC_ANY.has(bare)) return "generic";
+  const kind = elementKind(context2);
+  for (const [wordKind, words] of GENERIC_BY_KIND) {
+    if ((kind === null || kind === wordKind) && words.has(bare)) return "generic";
+  }
   if (FILE_EXT.test(bare) && !/\s/.test(bare)) return "file-name";
   if (CAMERA_NAME.test(bare) || HASHY.test(bare)) return "file-name";
-  if (context2.src) {
+  if (typeof context2.src === "string" && context2.src) {
     const file = decodeSafe(context2.src.split(/[?#]/)[0].split("/").pop() ?? "").toLowerCase();
     const stem = file.replace(/\.[a-z0-9]{2,5}$/, "");
-    if (file && (bare === file || stem.length > 2 && bare === stem)) return "file-name";
+    if (file && (bare === file || stem.length > 2 && FILE_STEM.test(stem) && bare === stem)) return "file-name";
   }
   return null;
 }
@@ -1294,11 +1326,12 @@ function decodeSafe(value) {
     return value;
   }
 }
-var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+var ENTITIES = /* @__PURE__ */ new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", " "], ["#39", "'"]]);
 function decodeEntities(value) {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (match, code3) => {
     const lower = code3.toLowerCase();
-    if (lower in ENTITIES) return ENTITIES[lower];
+    const named = ENTITIES.get(lower);
+    if (named !== void 0) return named;
     if (lower.startsWith("#x")) return safeChar(parseInt(lower.slice(2), 16), match);
     if (lower.startsWith("#")) return safeChar(parseInt(lower.slice(1), 10), match);
     return match;
@@ -1308,19 +1341,24 @@ function safeChar(code3, fallback) {
   return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : fallback;
 }
 function attributes(startTag) {
-  const attrs = {};
+  const attrs = /* @__PURE__ */ new Map();
   const body = startTag.replace(/^<[^\s/>]+/, "").replace(/\/?>$/, "");
   for (const m of body.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
     const key = m[1].toLowerCase();
-    if (!(key in attrs)) attrs[key] = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "");
+    if (!attrs.has(key)) attrs.set(key, decodeEntities(m[2] ?? m[3] ?? m[4] ?? ""));
   }
   return attrs;
 }
+var UNRESOLVED_INNER = /<[a-z][\w:-]*\b[^>]*\b(hidden\b|aria-label\b|aria-labelledby\b|aria-describedby\b|role\s*=|style\s*=\s*["'][^"']*(display|visibility|clip|font-size\s*:\s*0)|class\s*=\s*["'][^"']*\b(sr-only|visually-hidden|visuallyhidden|screen-reader|a11y-hidden|hidden|offscreen)\b)|<(input|select|textarea|object|iframe|slot|canvas)\b/i;
 function visibleText(inner) {
   const withoutHidden = inner.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, " ").replace(/<([a-z][\w-]*)\b[^>]*\baria-hidden\s*=\s*["']?true["']?[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
-  const withAlt = withoutHidden.replace(/<img\b[^>]*>/gi, (tag) => ` ${attributes(tag).alt ?? ""} `);
-  return normalizeName(decodeEntities(withAlt.replace(/<[^>]*>/g, " ")));
+  if (/aria-hidden/i.test(withoutHidden) || UNRESOLVED_INNER.test(withoutHidden)) return null;
+  const withAlt = withoutHidden.replace(/<img\b[^>]*>/gi, (tag) => ` ${attributes(tag).get("alt") ?? ""} `);
+  const text = normalizeName(decodeEntities(withAlt.replace(/<[^>]*>/g, " ")));
+  const withoutAlt = normalizeName(decodeEntities(withoutHidden.replace(/<[^>]*>/g, " ")));
+  return { text, fromImgAlt: !!text && !withoutAlt };
 }
+var FIELD_TAGS = /* @__PURE__ */ new Set(["input", "select", "textarea"]);
 function accessibleTextFromHtml(html) {
   const source = String(html ?? "").trim();
   const start = /^<([a-z][\w:-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(source);
@@ -1328,31 +1366,39 @@ function accessibleTextFromHtml(html) {
   const tag = start[1].toLowerCase();
   if (tag === "html" || tag === "head" || tag === "body") return null;
   const attrs = attributes(start[0]);
-  const role = attrs.role?.trim().split(/\s+/)[0]?.toLowerCase() || void 0;
-  const base = { tag, ...role ? { role } : {}, ...attrs.src ? { src: attrs.src } : {} };
-  if (attrs["aria-labelledby"]?.trim()) return null;
-  if (attrs["aria-label"]?.trim()) return { ...base, text: attrs["aria-label"], source: "aria-label" };
-  if ((tag === "img" || tag === "area" || tag === "input" && attrs.type?.toLowerCase() === "image") && attrs.alt !== void 0) {
-    return attrs.alt.trim() ? { ...base, text: attrs.alt, source: "alt" } : null;
+  const role = attrs.get("role")?.trim().split(/\s+/)[0]?.toLowerCase() || void 0;
+  const type = attrs.get("type")?.trim().toLowerCase() || void 0;
+  const src = attrs.get("src");
+  const base = { tag, ...role ? { role } : {}, ...src ? { src } : {}, ...type ? { type } : {} };
+  if (attrs.get("aria-labelledby")?.trim()) return null;
+  const ariaLabel = attrs.get("aria-label");
+  if (ariaLabel?.trim()) return { ...base, text: ariaLabel, source: "aria-label" };
+  const alt = attrs.get("alt");
+  if ((tag === "img" || tag === "area" || tag === "input" && type === "image") && alt !== void 0) {
+    return alt.trim() ? { ...base, text: alt, source: "alt" } : null;
   }
-  if (tag === "input" && ["button", "submit", "reset"].includes(attrs.type?.toLowerCase() ?? "") && attrs.value?.trim()) {
-    return { ...base, text: attrs.value, source: "value" };
+  const value = attrs.get("value");
+  if (tag === "input" && ["button", "submit", "reset"].includes(type ?? "") && value?.trim()) {
+    return { ...base, text: value, source: "value" };
   }
-  const voidish = /^(img|input|area|iframe|frame|select|textarea|object|embed)$/.test(tag);
+  if (FIELD_TAGS.has(tag)) return null;
+  const voidish = /^(img|area|iframe|frame|object|embed)$/.test(tag);
   if (!voidish) {
     const closing = source.toLowerCase().lastIndexOf(`</${tag}`);
-    if (closing >= start[0].length) {
-      const inner = source.slice(start[0].length, closing);
-      if (tag === "svg") {
-        const title = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
-        if (title && visibleText(title)) return { ...base, text: visibleText(title), source: "svg title" };
-      } else {
-        const text = visibleText(inner);
-        if (text) return { ...base, text, source: "text" };
-      }
+    if (closing < start[0].length) return null;
+    const inner = source.slice(start[0].length, closing);
+    if (tag === "svg") {
+      const title2 = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(inner)?.[1];
+      const titleText = title2 === void 0 ? null : visibleText(title2);
+      if (titleText?.text) return { ...base, text: titleText.text, source: "svg title" };
+    } else {
+      const visible = visibleText(inner);
+      if (visible === null) return null;
+      if (visible.text) return { ...base, text: visible.text, source: visible.fromImgAlt ? "img alt" : "text", ...visible.fromImgAlt ? { kind: "image" } : {} };
     }
   }
-  if (attrs.title?.trim()) return { ...base, text: attrs.title, source: "title" };
+  const title = attrs.get("title");
+  if (title?.trim()) return { ...base, text: title, source: "title" };
   return null;
 }
 function check(scope, f, html) {
@@ -1360,7 +1406,10 @@ function check(scope, f, html) {
   if (!name) return null;
   const kind = weakTextReason(name.text, name);
   if (!kind) return null;
-  return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: f.selector, fingerprint: f.fingerprint, text: normalizeName(name.text).slice(0, 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
+  return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
+}
+function clip(value, max) {
+  return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
 }
 function collectWeakText(input) {
   const out = [];
@@ -1402,7 +1451,7 @@ function namePassNodes(documents) {
         if (!isRecord2(rule) || typeof rule.id !== "string" || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
         for (const node of rule.nodes) {
           if (!isRecord2(node) || typeof node.html !== "string" || !Array.isArray(node.target)) continue;
-          const parts = node.target.map((part) => Array.isArray(part) ? part.map(String).join(" ") : typeof part === "string" ? part : "");
+          const parts = node.target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
           if (!parts.length || parts.some((part) => !part.trim())) continue;
           out.push({ ruleId: rule.id, url: result.url, selector: parts.join(" "), html: node.html });
         }
@@ -1432,12 +1481,17 @@ function section(title, findings) {
 }
 function weakTextSection(warnings) {
   if (!warnings?.length) return [];
+  const shown = warnings.slice(0, WEAK_TEXT_MAX_ROWS);
+  const omitted = warnings.length - shown.length;
   return [
     "## Weak accessible text (advisory)",
     "",
     WEAK_TEXT_NOTICE,
     "",
-    ...warnings.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` \u2014 \`${cell(w.selector.replace(/`/g, "'"))}\` \u2014 ${w.scope === "fixed" ? "finding no longer reported; current name" : "reported element; name"} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    `Flagged accessible names: ${warnings.length}.`,
+    "",
+    ...shown.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` \u2014 \`${cell(w.selector.replace(/`/g, "'"))}\` \u2014 ${w.scope === "fixed" ? "finding no longer reported; current name" : "reported element; name"} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    ...omitted > 0 ? [`- ${omitted} more not shown here; the JSON result (\`weakText\`) lists up to the first 200.`] : [],
     ""
   ];
 }
@@ -3685,7 +3739,7 @@ var CONFIG_WIRING = {
   changedSince: { flag: "--changed-since", commands: scan, default: null },
   screenshots: { flag: "--screenshots", commands: scan, default: false },
   noScreenshots: { flag: "--no-screenshots", commands: scan, default: false },
-  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, reason: "Advisory section only; never changes the verdict, exit code or counts." },
+  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, noEnv: true, reason: "Advisory section only; never changes the verdict, exit code or counts." },
   "redact.selectors": { flag: "--redact-selector", commands: scan, default: [] },
   keyboard: { flag: "--keyboard", commands: scan, default: false },
   keyboardBudget: { flag: "--keyboard-budget", commands: scan, default: 100 },
@@ -3789,7 +3843,7 @@ function loadEffectiveConfig(command, argv2 = [], io = {}) {
       sources[key] = CONFIG_FILE;
     }
     if (!wiring.flag) continue;
-    for (const name of [...wiring.env ?? [], configEnvName(key)]) {
+    for (const name of [...wiring.env ?? [], ...wiring.noEnv ? [] : [configEnvName(key)]]) {
       const text = env[name];
       if (text === void 0 || text === "") continue;
       const value2 = decode(text.trim(), schemaAt(key));
@@ -5403,6 +5457,33 @@ ${limitsSection(t, report)}
 }
 
 // lib/scan/engines/axe.ts
+var NAME_PASS_MAX_NODES = 100;
+var NAME_PASS_MAX_HTML = 300;
+var NAME_RULES = new Set(WEAK_TEXT_RULES);
+function namePassEvidence(passes) {
+  const out = [];
+  if (!Array.isArray(passes)) return out;
+  let budget = NAME_PASS_MAX_NODES;
+  for (const rule of passes) {
+    if (budget <= 0) break;
+    if (!rule || typeof rule !== "object") continue;
+    const { id, nodes } = rule;
+    if (typeof id !== "string" || !NAME_RULES.has(id) || !Array.isArray(nodes)) continue;
+    const kept = [];
+    for (const node of nodes) {
+      if (budget <= 0) break;
+      if (!node || typeof node !== "object") continue;
+      const { target, html } = node;
+      if (typeof html !== "string" || !Array.isArray(target)) continue;
+      const parts = target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
+      if (!parts.length || parts.some((part) => !part.trim())) continue;
+      kept.push({ target: parts, html: html.slice(0, NAME_PASS_MAX_HTML) });
+      budget -= 1;
+    }
+    if (kept.length) out.push({ id, nodes: kept });
+  }
+  return out;
+}
 function flattenTarget(target) {
   return target.map((part) => Array.isArray(part) ? part.map(String).join(" ") : String(part)).filter((s) => s.trim().length > 0);
 }
@@ -5423,8 +5504,17 @@ function toAxeResults(url, axe, userAgent) {
     toolOptions: { runOnly: { type: "tag", values: [...AXE_TAGS] } },
     scanConfig: { source: "a11ygate scan", readOnly: true, browser: "chromium", userAgent },
     ...axe.testEnvironment && typeof axe.testEnvironment === "object" ? { testEnvironment: axe.testEnvironment } : {},
-    scanStatus: "complete"
+    scanStatus: "complete",
+    ...withNamePasses(axe.passes)
   };
+}
+function withNamePasses(passes) {
+  try {
+    const evidence = namePassEvidence(passes);
+    return evidence.length ? { passes: evidence } : {};
+  } catch {
+    return {};
+  }
 }
 function createAxeEngine(analyze, userAgent) {
   return {
@@ -5878,15 +5968,15 @@ function stringify(log) {
 `;
 }
 function shrinkSnippets(log, maxChars) {
-  const clip = (value) => value && value.length > maxChars ? `${value.slice(0, maxChars)}\u2026` : value;
+  const clip2 = (value) => value && value.length > maxChars ? `${value.slice(0, maxChars)}\u2026` : value;
   for (const run2 of log.runs) {
     for (const rule of run2.tool.driver.rules) {
       const short = rule.shortDescription;
       const full = rule.fullDescription;
       const help = rule.help;
-      if (short?.text) short.text = clip(short.text);
-      if (full?.text) full.text = clip(full.text);
-      if (help?.text) help.text = clip(help.text);
+      if (short?.text) short.text = clip2(short.text);
+      if (full?.text) full.text = clip2(full.text);
+      if (help?.text) help.text = clip2(help.text);
     }
     for (const result of run2.results) {
       if (result.message.text.length > maxChars) {
@@ -11232,7 +11322,7 @@ function freeTierAdapters(options = {}) {
 
 // lib/modelfix/adapters.ts
 var BUILTIN_ADAPTERS = freeTierAdapters();
-var NAME_RULES = /* @__PURE__ */ new Set([
+var NAME_RULES2 = /* @__PURE__ */ new Set([
   "aria-command-name",
   "aria-dialog-name",
   "aria-input-field-name",
@@ -11265,7 +11355,7 @@ function stubDraft(request) {
     endLine: request.endLine,
     original: [...request.original]
   };
-  if (request.ruleId === "image-alt" || NAME_RULES.has(request.ruleId)) {
+  if (request.ruleId === "image-alt" || NAME_RULES2.has(request.ruleId)) {
     const image = request.ruleId === "image-alt";
     const replacement = image ? addAttribute(request.original, "alt", "TODO(a11ygate): describe this image or confirm it is decorative") : addAttribute(request.original, "aria-label", "TODO(a11ygate): name this control");
     if (!replacement) return null;
@@ -13143,12 +13233,30 @@ function reportJson(input) {
         unassessed: (input.diff.unassessed ?? []).map(findingJson)
       },
       // Additive, advisory and only present when warnings exist; never part of verdict or counts.
-      ...input.weakText.length ? { weakText: { advisory: true, notice: WEAK_TEXT_NOTICE, warnings: input.weakText } } : {}
+      ...input.weakText.length ? { weakText: {
+        advisory: true,
+        notice: WEAK_TEXT_NOTICE,
+        total: input.weakText.length,
+        warnings: input.weakText.slice(0, WEAK_TEXT_MAX_JSON),
+        ...input.weakText.length > WEAK_TEXT_MAX_JSON ? { omitted: input.weakText.length - WEAK_TEXT_MAX_JSON } : {}
+      } } : {}
     },
     null,
     2
   )}
 `;
+}
+function advisoryWeakText(diff, documents) {
+  try {
+    return collectWeakText({
+      reported: [...diff.newFindings, ...diff.stillOpen],
+      fixed: diff.fixedFindings,
+      passes: namePassNodes(documents),
+      fingerprintOf: gateFingerprint
+    });
+  } catch {
+    return [];
+  }
 }
 async function run(argv2, io = {}) {
   const stdout = io.stdout ?? ((chunk) => process.stdout.write(chunk));
@@ -13296,12 +13404,7 @@ ${debugDetail(error)}`);
   const diff = compareScans(current.results, baselineResults);
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === "INCOMPLETE" ? "Missing, failed or materially incomparable scan coverage prevents a regression PASS." : verdictReason(diff.newFindings, options.threshold);
-  const weakText = options.noWeakTextWarning ? [] : collectWeakText({
-    reported: [...diff.newFindings, ...diff.stillOpen],
-    fixed: diff.fixedFindings,
-    passes: namePassNodes(currentRead.documents),
-    fingerprintOf: gateFingerprint
-  });
+  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents);
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();
@@ -13380,7 +13483,8 @@ ${debugDetail(error)}`);
       return 2;
     }
   }
-  stdout(options.json === "-" ? json : markdown);
+  const stdoutMarkdown = options.markdown && weakText.length ? prSummaryMarkdown({ projectName, verdict, threshold: options.threshold, diff, generatedAt, reason, manualChecks, synthetic: current.synthetic || baselineSynthetic }) : markdown;
+  stdout(options.json === "-" ? json : stdoutMarkdown);
   return verdict === "FAIL" ? 1 : verdict === "INCOMPLETE" ? 2 : 0;
 }
 
