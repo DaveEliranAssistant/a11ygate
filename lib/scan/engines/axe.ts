@@ -1,6 +1,7 @@
 import { AXE_TAGS } from '@/lib/scan/report';
 import { isImpact, type AxeResults, type AxeViolation } from '@/lib/types';
-import { WEAK_TEXT_RULES } from '@/lib/weak-text';
+import { axeJsonByteLength } from '@/lib/limits';
+import { accessibleTextFromHtml, WEAK_TEXT_RULES, weakTextReason } from '@/lib/weak-text';
 import type { Engine } from './types';
 import { normalizeAxeResults } from './normalized';
 
@@ -14,13 +15,18 @@ export type AxeLike = {
 
 /** Bounds for the advisory pass evidence kept per page. */
 export const NAME_PASS_MAX_NODES = 100;
+/** Nodes whose HTML or selector is longer are dropped whole (never clipped, so redaction sees full values). */
 export const NAME_PASS_MAX_HTML = 300;
+export const NAME_PASS_MAX_SELECTOR = 300;
 const NAME_RULES = new Set(WEAK_TEXT_RULES);
 
 /**
- * Name-rule pass nodes (target + a short HTML snippet) for the advisory weak accessible text check, so a
- * scan JSON passed to `ci --current` can show the new name of an element whose finding was fixed.
- * Bounded per page; malformed nodes are dropped without coercion; never throws.
+ * Name-rule pass nodes (target + HTML snippet) for the advisory weak accessible text check, so a scan JSON
+ * passed to `ci --current` can show the new name of an element whose finding was fixed. Only nodes whose
+ * name the checker would flag are kept (strong names are never stored), so ordinary passes cannot use up
+ * the per-page budget. HTML is kept whole or not at all: a node whose snippet or selector is over the limit
+ * is dropped, never sliced, so the scan's redaction always sees complete values. Malformed nodes are
+ * dropped without coercion; never throws.
  */
 export function namePassEvidence(passes: unknown): NonNullable<AxeResults['passes']> {
   const out: NonNullable<AxeResults['passes']> = [];
@@ -36,16 +42,33 @@ export function namePassEvidence(passes: unknown): NonNullable<AxeResults['passe
       if (budget <= 0) break;
       if (!node || typeof node !== 'object') continue;
       const { target, html } = node as { target?: unknown; html?: unknown };
-      if (typeof html !== 'string' || !Array.isArray(target)) continue;
+      if (typeof html !== 'string' || html.length > NAME_PASS_MAX_HTML || !Array.isArray(target)) continue;
       const parts = target.map((part: unknown) => typeof part === 'string' ? part
         : Array.isArray(part) && part.every((p) => typeof p === 'string') ? part.join(' ') : '');
-      if (!parts.length || parts.some((part) => !part.trim())) continue;
-      kept.push({ target: parts, html: html.slice(0, NAME_PASS_MAX_HTML) });
+      if (!parts.length || parts.some((part) => !part.trim()) || parts.join(' ').length > NAME_PASS_MAX_SELECTOR) continue;
+      if (!weakSnippet(html)) continue;
+      kept.push({ target: parts, html });
       budget -= 1;
     }
     if (kept.length) out.push({ id, nodes: kept });
   }
   return out;
+}
+
+function weakSnippet(html: string): boolean {
+  const name = accessibleTextFromHtml(html);
+  return !!name && weakTextReason(name.text, name) !== null;
+}
+
+/**
+ * Report-wide bound for the optional pass evidence: if the serialized scan report would be larger than the
+ * gate's input limit, every `passes` array is removed, so the evidence can never make a scan JSON that would
+ * otherwise be accepted by `ci`/`report` too large. Returns the report unchanged when it fits.
+ */
+export function fitNamePassEvidence<R extends { results?: readonly AxeResults[] }>(report: R, json: string, maxBytes: number): { report: R; json: string; stripped: boolean } {
+  if (axeJsonByteLength(json) <= maxBytes || !report.results?.some((r) => r.passes !== undefined)) return { report, json, stripped: false };
+  const stripped = { ...report, results: report.results.map(({ passes, ...rest }) => { void passes; return rest; }) };
+  return { report: stripped, json: `${JSON.stringify(stripped, null, 2)}\n`, stripped: true };
 }
 
 function flattenTarget(target: readonly unknown[]): string[] {

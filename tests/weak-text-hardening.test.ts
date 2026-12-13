@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DISCLAIMER, LEGAL_DISCLAIMER } from '@/lib/copy';
 import { diffScans } from '@/lib/diff';
 import { prSummaryMarkdown, weakTextSection } from '@/lib/export-markdown';
-import { NAME_PASS_MAX_HTML, NAME_PASS_MAX_NODES, namePassEvidence, toAxeResults } from '@/lib/scan/engines/axe';
+import { fitNamePassEvidence, NAME_PASS_MAX_HTML, NAME_PASS_MAX_NODES, namePassEvidence, toAxeResults } from '@/lib/scan/engines/axe';
+import { axeJsonByteLength, MAX_AXE_JSON_BYTES } from '@/lib/limits';
+import { AuthRedactor } from '@/lib/scan/redact';
+import { runScan } from '@/packages/cli/src/scan';
 import { WEAK_TEXT_MAX_JSON, WEAK_TEXT_MAX_ROWS, type WeakTextWarning } from '@/lib/weak-text';
 import { advisoryWeakText, run } from '@/packages/cli/src/run';
 import { buildCommentBody } from '@/action/comment.mjs';
@@ -193,24 +196,112 @@ describe('Action invocation under a large advisory (finding 2)', () => {
   }, 60_000);
 });
 
-describe('scan output keeps bounded name evidence for ci (finding 3)', () => {
+describe('scan output keeps bounded name evidence for ci (finding 3; round 2 findings 1, 2, 4)', () => {
   const nativeAxe = (passes: unknown) => ({ testEngine: { version: '4.14.0' }, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes });
 
-  it('keeps only name-rule pass nodes, bounded and without coercion; omits the field when there are none', () => {
+  it('keeps only weak name-rule pass nodes, whole or not at all, without coercion; omits the field when there are none', () => {
     const passes = [
-      { id: 'image-alt', nodes: [{ target: ['img.hero'], html: '<img class="hero" alt="image">' }, { target: [{ toString: null }], html: '<img>' }, { target: ['img.long'], html: `<img alt="x" data-x="${'z'.repeat(1000)}">` }] },
-      { id: 'color-contrast', nodes: [{ target: ['p'], html: '<p>x</p>' }] },
-      { id: 'link-name', nodes: Array.from({ length: 500 }, (_, i) => ({ target: [`a.l${i}`], html: `<a class="l${i}" href="/">x</a>` })) },
+      { id: 'image-alt', nodes: [
+        { target: ['img.hero'], html: '<img class="hero" alt="image">' },
+        { target: [{ toString: null }], html: '<img alt="image">' },
+        { target: ['img.long'], html: `<img alt="image" data-x="${'z'.repeat(1000)}">` },
+        { target: ['img.strong'], html: '<img class="strong" alt="Team at the 2026 offsite">' },
+        { target: [`img.${'s'.repeat(400)}`], html: '<img alt="image">' },
+      ] },
+      { id: 'color-contrast', nodes: [{ target: ['p'], html: '<p>click here</p>' }] },
+      { id: 'link-name', nodes: Array.from({ length: 500 }, (_, i) => ({ target: [`a.l${i}`], html: `<a class="l${i}" href="/">click here</a>` })) },
     ];
     const evidence = namePassEvidence(passes);
     expect(evidence.map((r) => r.id)).toEqual(['image-alt', 'link-name']);
     expect(evidence.flatMap((r) => r.nodes)).toHaveLength(NAME_PASS_MAX_NODES);
-    expect(evidence[0]!.nodes.map((n) => n.target.join(' '))).toEqual(['img.hero', 'img.long']);
-    expect(evidence[0]!.nodes[1]!.html).toHaveLength(NAME_PASS_MAX_HTML);
+    // Strong names, over-long snippets and over-long selectors are not stored; nothing is sliced.
+    expect(evidence[0]!.nodes).toEqual([{ target: ['img.hero'], html: '<img class="hero" alt="image">' }]);
+    for (const node of evidence.flatMap((r) => r.nodes)) expect(node.html.length).toBeLessThanOrEqual(NAME_PASS_MAX_HTML);
     expect(namePassEvidence('junk')).toEqual([]);
     expect(toAxeResults('https://a.test/', nativeAxe(passes), 'ua').passes).toEqual(evidence);
     expect(toAxeResults('https://a.test/', nativeAxe(undefined), 'ua')).not.toHaveProperty('passes');
     expect(toAxeResults('https://a.test/', nativeAxe([{ id: 'color-contrast', nodes: [{ target: ['p'], html: '<p/>' }] }]), 'ua')).not.toHaveProperty('passes');
+    expect(toAxeResults('https://a.test/', nativeAxe([{ id: 'button-name', nodes: [{ target: ['b'], html: '<button>Add to cart</button>' }] }]), 'ua')).not.toHaveProperty('passes');
+  });
+
+  it('ordinary passes early in axe order do not use up the budget for a weak name later (round 2, finding 4)', () => {
+    const strong = Array.from({ length: 1000 }, (_, i) => ({ target: [`.card-${i} button`], html: `<button class="buy">Add item ${i} to cart</button>` }));
+    const evidence = namePassEvidence([{ id: 'button-name', nodes: [...strong, { target: ['.late'], html: '<button class="late">button</button>' }] }]);
+    expect(evidence).toEqual([{ id: 'button-name', nodes: [{ target: ['.late'], html: '<button class="late">button</button>' }] }]);
+  });
+
+  it('a credential near the snippet limit is never stored partially: redaction sees whole values (round 2, finding 2)', () => {
+    const sentinel = `SENTINEL${'k'.repeat(53)}`; // 61 characters
+    const redactor = new AuthRedactor();
+    redactor.add(sentinel);
+    for (const offset of [0, 100, 239, 260, 278, 299]) {
+      const prefix = `<button class="x" data-p="${'p'.repeat(Math.max(0, offset - 26))}`;
+      const html = `${prefix}${sentinel}">button</button>`;
+      const result = redactor.object(toAxeResults('https://a.test/', nativeAxe([{ id: 'button-name', nodes: [{ target: ['.x'], html }] }]), 'ua'));
+      const stored = JSON.stringify(result);
+      expect(stored).not.toContain(sentinel.slice(0, 12));
+      if (html.length <= NAME_PASS_MAX_HTML) expect(result.passes?.[0]?.nodes[0]?.html).toBe(redactor.text(html));
+      else expect(result).not.toHaveProperty('passes');
+    }
+  });
+
+  it('scan JSON never holds part of a registered credential from pass evidence (round 2, finding 2)', async () => {
+    const sentinel = `SENTINEL${'k'.repeat(53)}`;
+    for (const offset of [200, 278]) {
+      const cwd = await tempDir();
+      const redactor = new AuthRedactor();
+      redactor.add(sentinel);
+      const html = `<button class="x" data-p="${'p'.repeat(offset - 26)}${sentinel}">button</button>`;
+      const visit = async (url: string) => ({ status: 200, finalUrl: url, links: [], result: toAxeResults(url, nativeAxe([{ id: 'button-name', nodes: [{ target: ['.x'], html }] }]), 'ua') });
+      const code = await runScan(['http://127.0.0.1:4100/', '--delay-ms', '0', '--fail-on', 'none', '--out-dir', 'out', '--engines', 'axe', '--no-screenshots'],
+        { cwd, redactor, env: { NODE_ENV: 'test' }, fetch: async () => ({ ok: false, status: 404, text: async () => '' }), stdout: () => {}, stderr: () => {}, engine: async () => ({ visit, close: async () => {} }) });
+      expect(code).toBe(0);
+      for (const file of ['out/a11ygate-scan.json', 'out/engines/axe.json']) {
+        expect(await readFile(path.join(cwd, file), 'utf8')).not.toContain(sentinel.slice(0, 12));
+      }
+      const scan = JSON.parse(await readFile(path.join(cwd, 'out/a11ygate-scan.json'), 'utf8'));
+      if (html.length <= NAME_PASS_MAX_HTML) expect(scan.results[0].passes[0].nodes[0].html).toContain('[REDACTED');
+      else expect(scan.results[0]).not.toHaveProperty('passes');
+    }
+  });
+
+  it('pass evidence never makes a scan JSON too large for the gate: scan → ci at the 8 MB boundary (round 2, finding 1)', async () => {
+    const cwd = await tempDir();
+    const pages = 180;
+    const weak = (page: number, i: number) => ({ target: [`main > section.s${page} > div.card-${i}-${'q'.repeat(240)} > button`], html: `<button class="c${i}" data-k="${'v'.repeat(200)}">button</button>` });
+    const visit = async (url: string) => {
+      const page = Number(new URL(url).pathname.slice(2) || 0);
+      const result = toAxeResults(url, { ...nativeAxe([{ id: 'button-name', nodes: Array.from({ length: 150 }, (_, i) => weak(page, i)) }]) }, 'ua');
+      return { status: 200, finalUrl: url, links: page === 0 ? Array.from({ length: pages - 1 }, (_, i) => `http://127.0.0.1:4100/p${i + 1}`) : [], result };
+    };
+    const scanCode = await runScan(['http://127.0.0.1:4100/', '--crawl', '1', '--max-pages', String(pages), '--delay-ms', '0', '--fail-on', 'none', '--json', 'scan.json', '--engines', 'axe'],
+      { cwd, env: { NODE_ENV: 'test' }, fetch: async () => ({ ok: false, status: 404, text: async () => '' }), stdout: () => {}, stderr: () => {}, engine: async () => ({ visit, close: async () => {} }) });
+    expect(scanCode).toBe(0);
+    const text = await readFile(path.join(cwd, 'scan.json'), 'utf8');
+    const scan = JSON.parse(text);
+    expect(scan.results).toHaveLength(pages);
+    // Uncapped, the evidence alone would be over the limit; the export drops it instead.
+    const withEvidence = { ...scan, results: scan.results.map((r: object) => ({ ...r, passes: namePassEvidence([{ id: 'button-name', nodes: Array.from({ length: 150 }, (_, i) => weak(0, i)) }]) })) };
+    expect(axeJsonByteLength(`${JSON.stringify(withEvidence, null, 2)}\n`)).toBeGreaterThan(MAX_AXE_JSON_BYTES);
+    expect(axeJsonByteLength(text)).toBeLessThanOrEqual(MAX_AXE_JSON_BYTES);
+    expect(scan.results.some((r: { passes?: unknown }) => r.passes !== undefined)).toBe(false);
+    for (const extra of [[], ['--no-weak-text-warning']]) {
+      let out = '';
+      const code = await run(['--current', 'scan.json', '--baseline', 'scan.json', '--json', '-', ...extra], { cwd, now, env: {} as NodeJS.ProcessEnv, stdout: (c) => { out += c; }, stderr: () => {} });
+      expect(code).toBe(0);
+      expect(JSON.parse(out).verdict).toBe('PASS');
+    }
+  }, 120_000);
+
+  it('fitNamePassEvidence keeps evidence that fits and strips it all when over, matching the export without it', () => {
+    const results = [toAxeResults('https://a.test/', nativeAxe([{ id: 'image-alt', nodes: [{ target: ['img'], html: '<img alt="image">' }] }]), 'ua')];
+    const report = { tool: 'a11ygate', results };
+    const json = `${JSON.stringify(report, null, 2)}\n`;
+    expect(fitNamePassEvidence(report, json, MAX_AXE_JSON_BYTES)).toEqual({ report, json, stripped: false });
+    const bare = { tool: 'a11ygate', results: results.map(({ passes, ...rest }) => { void passes; return rest; }) };
+    const fitted = fitNamePassEvidence(report, json, json.length - 1);
+    expect(fitted.stripped).toBe(true);
+    expect(fitted.json).toBe(`${JSON.stringify(bare, null, 2)}\n`);
   });
 
   it('a scan report (results envelope) passed to ci shows the weak name of a fixed finding, gate unchanged', async () => {
