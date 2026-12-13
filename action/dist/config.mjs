@@ -555,6 +555,11 @@ var a11ygate_schema_default = {
       type: "boolean",
       "x-cli": ["--no-screenshots"]
     },
+    noWeakTextWarning: {
+      description: "ci/Action: turn off the advisory 'Weak accessible text' section (placeholder or generic accessible names). The section never changes the verdict, exit code or counts. Default false (section on).",
+      type: "boolean",
+      "x-cli": ["--no-weak-text-warning"]
+    },
     redact: {
       type: "object",
       additionalProperties: false,
@@ -850,6 +855,7 @@ var CONFIG_WIRING = {
   changedSince: { flag: "--changed-since", commands: scan, default: null },
   screenshots: { flag: "--screenshots", commands: scan, default: false },
   noScreenshots: { flag: "--no-screenshots", commands: scan, default: false },
+  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, noEnv: true, reason: "Advisory section only; never changes the verdict, exit code or counts." },
   "redact.selectors": { flag: "--redact-selector", commands: scan, default: [] },
   keyboard: { flag: "--keyboard", commands: scan, default: false },
   keyboardBudget: { flag: "--keyboard-budget", commands: scan, default: 100 },
@@ -953,7 +959,7 @@ function loadEffectiveConfig(command, argv = [], io = {}) {
       sources[key] = CONFIG_FILE;
     }
     if (!wiring.flag) continue;
-    for (const name of [...wiring.env ?? [], configEnvName(key)]) {
+    for (const name of [...wiring.env ?? [], ...wiring.noEnv ? [] : [configEnvName(key)]]) {
       const text = env[name];
       if (text === void 0 || text === "") continue;
       const value2 = decode(text.trim(), schemaAt(key));
@@ -997,7 +1003,7 @@ function loadEffectiveConfig(command, argv = [], io = {}) {
     else if (schema.type === "boolean" && key !== "modelFixes") text ??= "true";
     else if (text === void 0) text = argv[++i];
     if (text === void 0) throw new Error(`${name} needs a value.`);
-    if (["screenshots", "noScreenshots", "ignoreRobots", "autoInteractions", "keyboard"].includes(key) && token.includes("=")) throw new Error(`${name} takes no value.`);
+    if (["screenshots", "noScreenshots", "noWeakTextWarning", "ignoreRobots", "autoInteractions", "keyboard"].includes(key) && token.includes("=")) throw new Error(`${name} takes no value.`);
     let value = key === "interactions" ? (() => {
       const inline = /^[\[{]/.test(text.trim());
       const source = inline ? "--interactions" : text;

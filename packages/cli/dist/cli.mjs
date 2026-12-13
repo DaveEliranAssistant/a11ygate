@@ -161,7 +161,7 @@ function groupFindings(findings, by) {
 var SHARED_COMPONENT_DISCLAIMER = "Likely shared components are heuristic suggestions based on matching rules, normalized selector paths and similar HTML. Review examples to confirm whether one component fix applies. Finding totals and gate decisions are unchanged.";
 function normalizedComponentHtml(html) {
   return html.trim().replace(/<!--[^]*?-->/g, "").replace(/>([^<]+)</g, (_, text) => text.trim() ? ">TEXT<" : "><").replace(/<([\w:-]+)([^<>]*?)(\/?)>/g, (_, tag, attrs, closing) => {
-    const attributes = [...attrs.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g)].map((match) => {
+    const attributes2 = [...attrs.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+)))?/g)].map((match) => {
       const name = match[1].toLowerCase();
       let value = match[2] ?? match[3] ?? match[4] ?? "";
       if (/^(href|src|value)$/.test(name)) value = "*";
@@ -169,7 +169,7 @@ function normalizedComponentHtml(html) {
       else if (name === "class") value = normaliseSelector(value.split(/\s+/).filter(Boolean).sort().map((c) => `.${c}`).join(""));
       return [name, value.replace(/\s+/g, " ").trim()];
     }).sort((a, b) => compareText(JSON.stringify(a), JSON.stringify(b)));
-    return `<${tag.toLowerCase()} ${JSON.stringify(attributes)}${closing}>`;
+    return `<${tag.toLowerCase()} ${JSON.stringify(attributes2)}${closing}>`;
   }).replace(/\s+/g, " ").trim();
 }
 function compareText(a, b) {
@@ -1112,6 +1112,541 @@ function findingGuidance(f) {
   return { ...rules[f.ruleId] ?? { userImpact: `The affected element may prevent people using assistive technology from perceiving or operating the content (${f.ruleId}); assess the actual user journey.`, remediation: f.help + " Consult the rule guidance and review the actual component; automated advice is not a verified fix.", verification: ["Inspect the affected element and applicable rule guidance.", "Re-run the same rule on the same page/state and manually verify the relevant keyboard/screen-reader journey."] }, source: "Rule-based guidance; contextual human review required, not legal advice or certification." };
 }
 
+// lib/weak-text.ts
+var WEAK_TEXT_RULES = [
+  "area-alt",
+  "aria-command-name",
+  "aria-dialog-name",
+  "aria-input-field-name",
+  "aria-meter-name",
+  "aria-progressbar-name",
+  "aria-toggle-field-name",
+  "aria-tooltip-name",
+  "aria-treeitem-name",
+  "button-name",
+  "frame-title",
+  "image-alt",
+  "input-button-name",
+  "input-image-alt",
+  "label",
+  "link-name",
+  "object-alt",
+  "role-img-alt",
+  "select-name",
+  "summary-name",
+  "svg-img-alt"
+];
+var RULES = new Set(WEAK_TEXT_RULES);
+var WEAK_TEXT_MAX_ROWS = 25;
+var WEAK_TEXT_MAX_JSON = 200;
+var WEAK_TEXT_NOTICE = "Advisory only: this section never changes the verdict, exit code or counts. A deterministic text heuristic flagged accessible names that look like placeholders or generic words. It reads text only and cannot judge images, visual design or page context, so a person should confirm each item.";
+var WEAK_TEXT_WHY = {
+  generic: "a generic word that names the kind of element, not its content or purpose",
+  "vague-link": "vague on its own; it does not say where the link goes or what the control does",
+  placeholder: "looks like placeholder or test text left in place of a real name",
+  "file-name": "looks like a file name, not a description",
+  "no-letters": "has no letters or digits, so assistive technology announces symbols or nothing useful",
+  "element-type": "repeats the element type or role, which assistive technology already announces"
+};
+var GENERIC_BY_KIND = /* @__PURE__ */ new Map([
+  ["image", /* @__PURE__ */ new Set([
+    "image",
+    "images",
+    "img",
+    "picture",
+    "pic",
+    "photo",
+    "photograph",
+    "graphic",
+    "icon",
+    "logo",
+    "thumbnail",
+    "graphic image",
+    "icon image",
+    "image icon"
+  ])],
+  ["button", /* @__PURE__ */ new Set(["button", "btn"])],
+  ["link", /* @__PURE__ */ new Set(["link", "hyperlink", "image link", "link image"])],
+  ["field", /* @__PURE__ */ new Set(["field", "text field", "textbox", "text box", "form field", "dropdown", "drop down"])]
+]);
+var GENERIC_ANY = /* @__PURE__ */ new Set(["spacer", "element", "svg", "iframe", "object", "alt", "alt text", "aria label", "aria-label"]);
+var VAGUE = /* @__PURE__ */ new Set([
+  "click here",
+  "here",
+  "click",
+  "click me",
+  "more",
+  "read more",
+  "learn more",
+  "see more",
+  "more info",
+  "more information",
+  "this",
+  "this link",
+  "link here",
+  "go here",
+  "tap here",
+  "press here",
+  "continue reading"
+]);
+var PLACEHOLDER = /* @__PURE__ */ new Set([
+  "todo",
+  "to do",
+  "tbd",
+  "tbc",
+  "fixme",
+  "xxx",
+  "placeholder",
+  "untitled",
+  "no title",
+  "test",
+  "testing",
+  "test test",
+  "asdf",
+  "asdfgh",
+  "asdfghjkl",
+  "qwerty",
+  "foo",
+  "foobar",
+  "dummy",
+  "sample text",
+  "lorem",
+  "lorem ipsum",
+  "n/a",
+  "null",
+  "undefined",
+  "nan",
+  "changeme",
+  "change me"
+]);
+var PLACEHOLDER_PATTERNS = [
+  /^lorem ipsum dolor\b/,
+  /^(todo|fixme|tbd|xxx)\s*[:(]/,
+  /\btodo\(a11ygate\)/,
+  /\b(insert|add|enter|put|your|write)( an?| the)? (alt( text)?|label|description|caption|title|name)( text)? here\b/,
+  /\b(alt text|description|label|caption) (goes )?here\b/,
+  /^(image|img|alt|label) (placeholder|missing|tbd|todo)$/,
+  /^untitled[-_ ]?\d*$/
+];
+var FILE_EXT = /\.(png|jpe?g|gif|svg|webp|avif|bmp|ico|tiff?|heic)$/i;
+var CAMERA_NAME = /^(img|image|dsc|dscn|dscf|dcim|pxl|pic|photo|screenshot|screen shot|capture|untitled|file|banner|hero|icon|logo)[-_ ]?\d{2,}[\w-]*$/i;
+var HASHY = /^[a-f0-9]{16,}$/i;
+var LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+var FILE_STEM = /[\d_.-]/;
+var TAG_WORDS = /* @__PURE__ */ new Map([
+  ["a", ["link", "anchor"]],
+  ["area", ["area", "link"]],
+  ["button", ["button"]],
+  ["img", ["img", "image"]],
+  ["input", ["input"]],
+  ["select", ["select", "combobox", "listbox"]],
+  ["svg", ["svg", "graphic"]],
+  ["iframe", ["iframe", "frame"]],
+  ["frame", ["frame"]],
+  ["object", ["object"]],
+  ["summary", ["summary"]],
+  ["textarea", ["textarea"]]
+]);
+var KIND_BY_TAG = /* @__PURE__ */ new Map([
+  ["img", "image"],
+  ["svg", "image"],
+  ["object", "image"],
+  ["picture", "image"],
+  ["canvas", "image"],
+  ["a", "link"],
+  ["area", "link"],
+  ["button", "button"],
+  ["summary", "button"],
+  ["input", "field"],
+  ["select", "field"],
+  ["textarea", "field"]
+]);
+var KIND_BY_ROLE = /* @__PURE__ */ new Map([
+  ["img", "image"],
+  ["image", "image"],
+  ["graphics-document", "image"],
+  ["graphics-symbol", "image"],
+  ["link", "link"],
+  ["button", "button"],
+  ["menuitem", "button"],
+  ["tab", "button"],
+  ["switch", "button"],
+  ["textbox", "field"],
+  ["searchbox", "field"],
+  ["combobox", "field"],
+  ["listbox", "field"],
+  ["spinbutton", "field"]
+]);
+function elementKind(context2) {
+  if (context2.kind) return context2.kind;
+  const role = context2.role?.toLowerCase();
+  if (role && KIND_BY_ROLE.has(role)) return KIND_BY_ROLE.get(role);
+  const tag = context2.tag?.toLowerCase();
+  if (!tag) return null;
+  if (tag === "input") {
+    const type = context2.type?.toLowerCase() ?? "";
+    if (type === "image") return "image";
+    if (["button", "submit", "reset"].includes(type)) return "button";
+  }
+  return KIND_BY_TAG.get(tag) ?? null;
+}
+function normalizeName(text) {
+  return text.normalize("NFKC").replace(/\s+/g, " ").trim();
+}
+function weakTextReason(text, context2 = {}) {
+  const name = normalizeName(text);
+  if (!name) return null;
+  if (!LETTER_OR_DIGIT.test(name)) return "no-letters";
+  const lower = name.toLowerCase();
+  const bare = lower.replace(/^[\s"'“”‘’«»([{]+|[\s"'“”‘’«»)\]}.,:;!?…]+$/gu, "").replace(/\s+/g, " ");
+  if (!bare) return "no-letters";
+  const tag = typeof context2.tag === "string" ? context2.tag.toLowerCase() : void 0;
+  const role = typeof context2.role === "string" ? context2.role.toLowerCase() : void 0;
+  if (tag && (TAG_WORDS.get(tag) ?? [tag]).includes(bare) || role && bare === role) return "element-type";
+  if (PLACEHOLDER.has(bare) || PLACEHOLDER_PATTERNS.some((re) => re.test(bare))) return "placeholder";
+  if (VAGUE.has(bare)) return "vague-link";
+  if (GENERIC_ANY.has(bare)) return "generic";
+  const kind = elementKind(context2);
+  for (const [wordKind, words] of GENERIC_BY_KIND) {
+    if ((kind === null || kind === wordKind) && words.has(bare)) return "generic";
+  }
+  if (FILE_EXT.test(bare) && !/\s/.test(bare)) return "file-name";
+  if (CAMERA_NAME.test(bare) || HASHY.test(bare)) return "file-name";
+  if (typeof context2.src === "string" && context2.src) {
+    const file = decodeSafe(context2.src.split(/[?#]/)[0].split("/").pop() ?? "").toLowerCase();
+    const stem = file.replace(/\.[a-z0-9]{2,5}$/, "");
+    if (file && (bare === file || stem.length > 2 && FILE_STEM.test(stem) && bare === stem)) return "file-name";
+  }
+  return null;
+}
+function decodeSafe(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+var ENTITIES = /* @__PURE__ */ new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", " "], ["#39", "'"]]);
+function decodeEntities(value) {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (match, code3) => {
+    const lower = code3.toLowerCase();
+    const named = ENTITIES.get(lower);
+    if (named !== void 0) return named;
+    if (lower.startsWith("#x")) return safeChar(parseInt(lower.slice(2), 16), match);
+    if (lower.startsWith("#")) return safeChar(parseInt(lower.slice(1), 10), match);
+    return match;
+  });
+}
+function safeChar(code3, fallback) {
+  return Number.isFinite(code3) && code3 > 0 && code3 <= 1114111 ? String.fromCodePoint(code3) : fallback;
+}
+function attributes(startTag) {
+  const attrs = /* @__PURE__ */ new Map();
+  const body = startTag.replace(/^<[^\s/>]+/, "").replace(/\/?>$/, "");
+  for (const m of body.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const key = m[1].toLowerCase();
+    if (!attrs.has(key)) attrs.set(key, decodeEntities(m[2] ?? m[3] ?? m[4] ?? ""));
+  }
+  return attrs;
+}
+var UNRESOLVED_TAGS = /* @__PURE__ */ new Set([
+  "input",
+  "select",
+  "textarea",
+  "object",
+  "iframe",
+  "embed",
+  "slot",
+  "canvas",
+  "svg",
+  "math",
+  "script",
+  "style",
+  "template",
+  "noscript",
+  "video",
+  "audio",
+  "button",
+  "label",
+  "output",
+  "meter",
+  "progress"
+]);
+var UNRESOLVED_ATTRS = ["hidden", "aria-label", "aria-labelledby", "aria-describedby", "role", "inert", "title"];
+var HIDING_STYLE = /(display|visibility|clip|content-visibility|opacity|font-size\s*:\s*0|text-indent|position\s*:\s*(absolute|fixed))/i;
+var HIDING_CLASS = /(^|\s)(sr-only|visually-hidden|visuallyhidden|screen-reader[\w-]*|a11y-hidden|hidden|offscreen|invisible|hide[\w-]*)(\s|$)/i;
+var VOID_TAGS = /* @__PURE__ */ new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+function visibleText(inner) {
+  const token = /<!--[\s\S]*?-->|<\/([a-z][\w:-]*)\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|([^<]+)|</gi;
+  const stack = [];
+  const withAlt = [];
+  const withoutAlt = [];
+  for (const m of inner.matchAll(token)) {
+    const [whole, endTag, startTag, rest, text] = m;
+    const hidden = stack.length > 0 && stack[stack.length - 1].hidden;
+    if (whole.startsWith("<!--")) continue;
+    if (endTag !== void 0) {
+      const top = stack.pop();
+      if (!top || top.tag !== endTag.toLowerCase()) return null;
+      continue;
+    }
+    if (startTag !== void 0) {
+      const tag = startTag.toLowerCase();
+      const attrs = attributes(whole);
+      const selfClosed = /\/\s*$/.test(rest ?? "");
+      const ariaHidden = attrs.get("aria-hidden");
+      let hides = hidden;
+      if (!hidden) {
+        if (ariaHidden !== void 0) {
+          if (ariaHidden.trim().toLowerCase() !== "true") return null;
+          hides = true;
+        } else {
+          if (UNRESOLVED_TAGS.has(tag) || UNRESOLVED_ATTRS.some((a) => attrs.get(a) !== void 0)) return null;
+          if (HIDING_STYLE.test(attrs.get("style") ?? "") || HIDING_CLASS.test(attrs.get("class") ?? "")) return null;
+          if (tag === "img") {
+            const alt = attrs.get("alt") ?? "";
+            withAlt.push(alt);
+          }
+        }
+      }
+      if (!VOID_TAGS.has(tag) && !selfClosed) stack.push({ tag, hidden: hides });
+      continue;
+    }
+    if (text !== void 0) {
+      if (!hidden) {
+        const decoded = decodeEntities(text);
+        withAlt.push(decoded);
+        withoutAlt.push(decoded);
+      }
+      continue;
+    }
+    return null;
+  }
+  if (stack.length) return null;
+  const all = normalizeName(withAlt.join(" "));
+  return { text: all, fromImgAlt: !!all && !normalizeName(withoutAlt.join(" ")) };
+}
+function svgOwnTitle(inner) {
+  const token = /<!--[\s\S]*?-->|<\/([a-z][\w:-]*)\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</gi;
+  const stack = [];
+  let titleStart = -1;
+  let found;
+  for (const m of inner.matchAll(token)) {
+    const [whole, endTag, startTag, rest] = m;
+    if (whole.startsWith("<!--")) continue;
+    if (endTag !== void 0) {
+      const tag = endTag.toLowerCase();
+      if (stack.pop() !== tag) return null;
+      if (tag === "title" && stack.length === 0 && titleStart >= 0) {
+        if (found !== void 0) return null;
+        found = inner.slice(titleStart, m.index);
+        titleStart = -1;
+      }
+      continue;
+    }
+    if (startTag !== void 0) {
+      const tag = startTag.toLowerCase();
+      if (/\/\s*$/.test(rest ?? "")) continue;
+      if (tag === "title" && stack.length === 0) titleStart = m.index + whole.length;
+      stack.push(tag);
+      continue;
+    }
+    if (whole === "<") return null;
+  }
+  if (stack.length) return null;
+  return found;
+}
+var FIELD_TAGS = /* @__PURE__ */ new Set(["input", "select", "textarea"]);
+var CONTENT_ROLES = /* @__PURE__ */ new Set([
+  "button",
+  "cell",
+  "checkbox",
+  "columnheader",
+  "gridcell",
+  "heading",
+  "link",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "radio",
+  "row",
+  "rowheader",
+  "switch",
+  "tab",
+  "tooltip",
+  "treeitem"
+]);
+var CONTENT_TAGS = /* @__PURE__ */ new Set(["a", "button", "summary"]);
+function accessibleTextFromHtml(html) {
+  const source = String(html ?? "").trim();
+  const start = /^<([a-z][\w:-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(source);
+  if (!start) return null;
+  const tag = start[1].toLowerCase();
+  if (tag === "html" || tag === "head" || tag === "body") return null;
+  const attrs = attributes(start[0]);
+  const role = attrs.get("role")?.trim().split(/\s+/)[0]?.toLowerCase() || void 0;
+  const type = attrs.get("type")?.trim().toLowerCase() || void 0;
+  const src = attrs.get("src");
+  const base = { tag, ...role ? { role } : {}, ...src ? { src } : {}, ...type ? { type } : {} };
+  if (attrs.get("aria-labelledby")?.trim()) return null;
+  const ariaLabel = attrs.get("aria-label");
+  if (ariaLabel?.trim()) return { ...base, text: ariaLabel, source: "aria-label" };
+  const alt = attrs.get("alt");
+  if ((tag === "img" || tag === "area" || tag === "input" && type === "image") && alt !== void 0) {
+    return alt.trim() ? { ...base, text: alt, source: "alt" } : null;
+  }
+  const value = attrs.get("value");
+  if (tag === "input" && ["button", "submit", "reset"].includes(type ?? "") && value?.trim()) {
+    return { ...base, text: value, source: "value" };
+  }
+  if (FIELD_TAGS.has(tag)) return null;
+  const voidish = /^(img|area|iframe|frame|object|embed)$/.test(tag);
+  const nameFromContents = role ? CONTENT_ROLES.has(role) : CONTENT_TAGS.has(tag);
+  if (!voidish && (tag === "svg" || nameFromContents)) {
+    const closing = source.toLowerCase().lastIndexOf(`</${tag}`);
+    if (closing < start[0].length) return null;
+    const inner = source.slice(start[0].length, closing);
+    if (tag === "svg") {
+      const own = svgOwnTitle(inner);
+      if (own === null) return null;
+      if (own !== void 0) {
+        const titleText = visibleText(own);
+        if (titleText === null) return null;
+        if (titleText.text) return { ...base, text: titleText.text, source: "svg title" };
+      }
+    } else {
+      const visible = visibleText(inner);
+      if (visible === null) return null;
+      if (visible.text) return { ...base, text: visible.text, source: visible.fromImgAlt ? "img alt" : "text", ...visible.fromImgAlt ? { kind: "image" } : {} };
+    }
+  }
+  const title = attrs.get("title");
+  if (title?.trim()) return { ...base, text: title, source: "title" };
+  return null;
+}
+function check(scope, f, html) {
+  const name = accessibleTextFromHtml(html);
+  if (!name) return null;
+  const kind = weakTextReason(name.text, name);
+  if (!kind) return null;
+  return { scope, ruleId: f.ruleId, url: f.url, path: f.path, selector: clip(f.selector, 200), fingerprint: f.fingerprint, text: clip(normalizeName(name.text), 120), source: name.source, kind, why: WEAK_TEXT_WHY[kind] };
+}
+function targetKey(target) {
+  if (!Array.isArray(target) || target.length === 0) return null;
+  const parts = [];
+  for (const part of target) {
+    if (typeof part === "string" && part.trim()) {
+      parts.push(part);
+      continue;
+    }
+    if (Array.isArray(part) && part.length > 0 && part.every((p) => typeof p === "string" && p.trim())) {
+      parts.push(part.length === 1 ? part[0] : [...part]);
+      continue;
+    }
+    return null;
+  }
+  return JSON.stringify(parts);
+}
+function flatSelector(target) {
+  return target.map((part) => Array.isArray(part) ? part.join(" ") : part).join(" ");
+}
+function nodeTargetKey(result, node) {
+  if (!Array.isArray(node.target)) return null;
+  if (node.axeTarget !== void 0) {
+    const key = targetKey(node.axeTarget);
+    if (!key || !Array.isArray(node.axeTarget) || targetKey(node.target) === null || flatSelector(node.axeTarget) !== flatSelector(node.target)) return null;
+    return key;
+  }
+  const flattenedByScan = isRecord2(result.scanConfig) && result.scanConfig.source === "a11ygate scan";
+  if (flattenedByScan && result.nestedTargets !== true) return null;
+  return targetKey(node.target);
+}
+function clip(value, max) {
+  return value.length > max ? `${value.slice(0, max - 1)}\u2026` : value;
+}
+function indexKey(ruleId, url, selector) {
+  return `${ruleId}\0${url}\0${selector}`;
+}
+function collectWeakText(input) {
+  const out = [];
+  for (const f of input.reported) {
+    if (!RULES.has(f.ruleId)) continue;
+    const w = check("reported", f, f.html);
+    if (w) out.push(w);
+  }
+  const passesByKey = /* @__PURE__ */ new Map();
+  for (const p of input.passes) {
+    if (p.target === null) continue;
+    const key = `${input.fingerprintOf(p.ruleId, p.selector, p.url)}\0${p.target}`;
+    const snippets = passesByKey.get(key) ?? /* @__PURE__ */ new Set();
+    snippets.add(p.html);
+    passesByKey.set(key, snippets);
+  }
+  for (const f of input.fixed) {
+    if (!RULES.has(f.ruleId)) continue;
+    const targets = input.baselineTargets.get(indexKey(f.ruleId, f.url, f.selector));
+    if (!targets || targets.size !== 1) continue;
+    const target = [...targets][0];
+    if (target === null || target === void 0) continue;
+    const snippets = passesByKey.get(`${f.fingerprint}\0${target}`);
+    if (!snippets || snippets.size !== 1) continue;
+    const w = check("fixed", f, [...snippets][0]);
+    if (w) out.push(w);
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path) || a.ruleId.localeCompare(b.ruleId) || a.selector.localeCompare(b.selector) || a.scope.localeCompare(b.scope));
+}
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function eachResult(documents, visit) {
+  for (const document4 of documents) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(document4.text).replace(/^﻿/, ""));
+    } catch {
+      continue;
+    }
+    if (isRecord2(parsed) && !Array.isArray(parsed.violations) && Array.isArray(parsed.results)) parsed = parsed.results;
+    for (const result of Array.isArray(parsed) ? parsed : [parsed]) {
+      if (isRecord2(result) && typeof result.url === "string") visit(result);
+    }
+  }
+}
+function eachNameNode(result, list, visit) {
+  if (!Array.isArray(list)) return;
+  for (const rule of list) {
+    if (!isRecord2(rule) || typeof rule.id !== "string" || !RULES.has(rule.id) || !Array.isArray(rule.nodes)) continue;
+    for (const node of rule.nodes) {
+      if (!isRecord2(node) || typeof node.html !== "string" || !Array.isArray(node.target)) continue;
+      const parts = node.target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
+      if (!parts.length || parts.some((part) => !part.trim())) continue;
+      visit(rule.id, node, parts.join(" "));
+    }
+  }
+}
+function namePassNodes(documents) {
+  const out = [];
+  eachResult(documents, (result) => {
+    eachNameNode(result, result.passes, (ruleId, node, selector) => {
+      out.push({ ruleId, url: result.url, selector, target: nodeTargetKey(result, node), html: node.html });
+    });
+  });
+  return out;
+}
+function violationTargets(documents) {
+  const out = /* @__PURE__ */ new Map();
+  eachResult(documents, (result) => {
+    eachNameNode(result, result.violations, (ruleId, node, selector) => {
+      const key = indexKey(ruleId, result.url, selector);
+      const targets = out.get(key) ?? /* @__PURE__ */ new Set();
+      targets.add(nodeTargetKey(result, node));
+      out.set(key, targets);
+    });
+  });
+  return out;
+}
+
 // lib/export-markdown.ts
 function cell(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\\`*_\[\]()!|]/g, "\\$&").replace(/[\r\n]/g, " ");
@@ -1129,6 +1664,22 @@ function findingLine(finding2) {
 function section(title, findings) {
   if (findings.length === 0) return [`## ${title}`, "", "None.", ""];
   return [`## ${title}`, "", ...findings.map(findingLine), ""];
+}
+function weakTextSection(warnings) {
+  if (!warnings?.length) return [];
+  const shown = warnings.slice(0, WEAK_TEXT_MAX_ROWS);
+  const omitted = warnings.length - shown.length;
+  return [
+    "## Weak accessible text (advisory)",
+    "",
+    WEAK_TEXT_NOTICE,
+    "",
+    `Flagged accessible names: ${warnings.length}.`,
+    "",
+    ...shown.map((w) => `- **${cell(w.ruleId)}** on \`${cell(w.url)}\` \u2014 \`${cell(w.selector.replace(/`/g, "'"))}\` \u2014 ${w.scope === "fixed" ? "finding no longer reported; current name" : "reported element; name"} (${cell(w.source)}) is "${cell(w.text)}": ${cell(w.why)}.`),
+    ...omitted > 0 ? [`- ${omitted} more not shown here; the JSON result (\`weakText\`) lists up to the first 200.`] : [],
+    ""
+  ];
 }
 function prSummaryMarkdown(input) {
   const lines = [
@@ -1159,6 +1710,7 @@ function prSummaryMarkdown(input) {
     ...section("Fixed", input.diff.fixedFindings),
     ...section("Still open", input.diff.stillOpen),
     ...section("Unassessed \u2014 not verified fixed", input.diff.unassessed ?? []),
+    ...weakTextSection(input.weakText),
     "## Manual evidence \u2014 separate from automated checks",
     "Self-reported, editable human assertions. Reviewer identity and freshness are not verified. These records do not improve the automated gate; absent evidence is unassessed.",
     ...input.manualChecks?.length ? input.manualChecks.map((c) => `- ${cell(c.id)}: ${cell(c.check)}; scope ${cell(c.scope)}; reviewer ${cell(c.reviewer)}; date ${cell(c.date)}; status **${c.status}**; notes ${cell(c.notes)}`) : ["No manual evidence recorded."],
@@ -1346,9 +1898,9 @@ function isPseudoReportLang(lang) {
 function reportDir(lang) {
   return lang === "ar-XB" ? "rtl" : "ltr";
 }
-var PLACEHOLDER = /\{(\w+)\}/g;
+var PLACEHOLDER2 = /\{(\w+)\}/g;
 function formatMessage(template, vars = {}) {
-  return template.replace(PLACEHOLDER, (_, name) => {
+  return template.replace(PLACEHOLDER2, (_, name) => {
     if (!(name in vars)) throw new Error(`Missing message variable {${name}}`);
     return String(vars[name]);
   });
@@ -1411,13 +1963,13 @@ function mapText(template, fn) {
   return template.split(/(\{\w+\})/).map((part) => /^\{\w+\}$/.test(part) ? part : fn(part)).join("");
 }
 function pseudoAccent(template) {
-  const letters = template.replace(PLACEHOLDER, "").replace(/[^A-Za-z]/g, "").length;
+  const letters = template.replace(PLACEHOLDER2, "").replace(/[^A-Za-z]/g, "").length;
   if (letters === 0) return template;
   const accented = mapText(template, (text) => text.replace(/[A-Za-z]/g, (c) => ACCENTS[c] ?? c));
   return `[${accented} ${"\xB7".repeat(Math.max(1, Math.ceil(letters * 0.4)))}]`;
 }
 function pseudoBidi(template) {
-  if (!/[A-Za-z]/.test(template.replace(PLACEHOLDER, ""))) return template;
+  if (!/[A-Za-z]/.test(template.replace(PLACEHOLDER2, ""))) return template;
   return mapText(template, (text) => /[A-Za-z]/.test(text) ? `\u202E${text}\u202C` : text);
 }
 function catalogFor(lang) {
@@ -2146,6 +2698,7 @@ function parseArgs(argv2) {
   let outDir;
   let help = false;
   let version = false;
+  let noWeakTextWarning = false;
   let thresholdText;
   for (let index = 0; index < argv2.length; index += 1) {
     const token = argv2[index] ?? "";
@@ -2158,6 +2711,10 @@ function parseArgs(argv2) {
     }
     if (token === "--version") {
       version = true;
+      continue;
+    }
+    if (token === "--no-weak-text-warning") {
+      noWeakTextWarning = true;
       continue;
     }
     const { name, inline } = flagName(token);
@@ -2200,7 +2757,7 @@ function parseArgs(argv2) {
   }
   return {
     ok: true,
-    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir }
+    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir, ...noWeakTextWarning ? { noWeakTextWarning } : {} }
   };
 }
 
@@ -2242,7 +2799,9 @@ Options:
   -b, --baseline <file>        Baseline axe-core JSON. Repeatable. Omit to treat every current finding as new.
   -t, --threshold <impact>     minor, moderate, serious, or critical. Default: serious.
                                Exit 1 only when a new finding is at or above this impact.
-  -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
+  -m, --markdown <file>        Also write the Markdown summary to this file. A summary is always printed;
+                               with --markdown, the printed copy omits the weak-text advisory section,
+                               which is in the file (and in --out-dir's a11ygate.md).
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
       --manual-evidence <file> Import schemaVersion 1 human evidence separately from automated checks.
@@ -2250,6 +2809,8 @@ Options:
                                Requires --out-dir. Exit codes are unchanged.
       --out-dir <dir>          Write a11ygate.json and a11ygate.md here, plus any --format files
                                (a11ygate.junit.xml, a11ygate.sarif).
+      --no-weak-text-warning   Omit the advisory "Weak accessible text" section (placeholder or generic
+                               accessible names). It never changes the verdict, exit code or counts.
   -h, --help                   Show this help.
       --version                Show the version.
 
@@ -3108,6 +3669,11 @@ var a11ygate_schema_default = {
       type: "boolean",
       "x-cli": ["--no-screenshots"]
     },
+    noWeakTextWarning: {
+      description: "ci/Action: turn off the advisory 'Weak accessible text' section (placeholder or generic accessible names). The section never changes the verdict, exit code or counts. Default false (section on).",
+      type: "boolean",
+      "x-cli": ["--no-weak-text-warning"]
+    },
     redact: {
       type: "object",
       additionalProperties: false,
@@ -3281,11 +3847,11 @@ function matchesType(type, value) {
   if (type === "object") return !!value && typeof value === "object" && !Array.isArray(value);
   return typeof value === type;
 }
-function check(schema, value, where, errors) {
+function check2(schema, value, where, errors) {
   const label = where || "the config";
   if (schema.anyOf) {
     const branch = schema.anyOf.find((s) => !s.type || matchesType(s.type, value));
-    if (branch) check(branch, value, where, errors);
+    if (branch) check2(branch, value, where, errors);
     else errors.push(`'${label}' must be a state list or a states/auto mapping.`);
     return;
   }
@@ -3318,7 +3884,7 @@ function check(schema, value, where, errors) {
       const duplicate = value.find((item, index) => value.indexOf(item) !== index);
       if (duplicate !== void 0) errors.push(`'${label}' lists ${show(duplicate)} more than once.`);
     }
-    if (schema.items) value.forEach((item, index) => check(schema.items, item, `${label}[${index}]`, errors));
+    if (schema.items) value.forEach((item, index) => check2(schema.items, item, `${label}[${index}]`, errors));
   }
   if (schema.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
     const properties = schema.properties ?? {};
@@ -3329,10 +3895,10 @@ function check(schema, value, where, errors) {
       if (step.action === "press" !== Object.hasOwn(step, "key")) errors.push(`'${label}' needs key only for press actions.`);
     }
     for (const [key, child] of Object.entries(value)) {
-      if (schema.propertyNames) check(schema.propertyNames, key, `${label} key`, errors);
+      if (schema.propertyNames) check2(schema.propertyNames, key, `${label} key`, errors);
       const childWhere = where ? `${where}.${key}` : key;
-      if (Object.hasOwn(properties, key)) check(properties[key], child, childWhere, errors);
-      else if (schema.additionalProperties && typeof schema.additionalProperties === "object") check(schema.additionalProperties, child, childWhere, errors);
+      if (Object.hasOwn(properties, key)) check2(properties[key], child, childWhere, errors);
+      else if (schema.additionalProperties && typeof schema.additionalProperties === "object") check2(schema.additionalProperties, child, childWhere, errors);
       else if (schema.additionalProperties === false) {
         const suggestion = suggestKey(key, known);
         errors.push(`unknown key '${childWhere}'${suggestion ? ` \u2014 did you mean '${where ? `${where}.` : ""}${suggestion}'?` : ` \u2014 known keys${where ? ` under '${where}'` : ""}: ${known.join(", ")}.`}`);
@@ -3343,7 +3909,7 @@ function check(schema, value, where, errors) {
 function validateConfig(value, schema = CONFIG_SCHEMA) {
   if (value === null || value === void 0) return [];
   const errors = [];
-  check(schema, value, "", errors);
+  check2(schema, value, "", errors);
   return errors;
 }
 function configProblems(text) {
@@ -3361,6 +3927,7 @@ var CONFIG_WIRING = {
   changedSince: { flag: "--changed-since", commands: scan, default: null },
   screenshots: { flag: "--screenshots", commands: scan, default: false },
   noScreenshots: { flag: "--no-screenshots", commands: scan, default: false },
+  noWeakTextWarning: { flag: "--no-weak-text-warning", commands: ["ci"], default: false, noEnv: true, reason: "Advisory section only; never changes the verdict, exit code or counts." },
   "redact.selectors": { flag: "--redact-selector", commands: scan, default: [] },
   keyboard: { flag: "--keyboard", commands: scan, default: false },
   keyboardBudget: { flag: "--keyboard-budget", commands: scan, default: 100 },
@@ -3464,7 +4031,7 @@ function loadEffectiveConfig(command, argv2 = [], io = {}) {
       sources[key] = CONFIG_FILE;
     }
     if (!wiring.flag) continue;
-    for (const name of [...wiring.env ?? [], configEnvName(key)]) {
+    for (const name of [...wiring.env ?? [], ...wiring.noEnv ? [] : [configEnvName(key)]]) {
       const text = env[name];
       if (text === void 0 || text === "") continue;
       const value2 = decode(text.trim(), schemaAt(key));
@@ -3508,7 +4075,7 @@ function loadEffectiveConfig(command, argv2 = [], io = {}) {
     else if (schema.type === "boolean" && key !== "modelFixes") text ??= "true";
     else if (text === void 0) text = argv2[++i];
     if (text === void 0) throw new Error(`${name} needs a value.`);
-    if (["screenshots", "noScreenshots", "ignoreRobots", "autoInteractions", "keyboard"].includes(key) && token.includes("=")) throw new Error(`${name} takes no value.`);
+    if (["screenshots", "noScreenshots", "noWeakTextWarning", "ignoreRobots", "autoInteractions", "keyboard"].includes(key) && token.includes("=")) throw new Error(`${name} takes no value.`);
     let value = key === "interactions" ? (() => {
       const inline = /^[\[{]/.test(text.trim());
       const source = inline ? "--interactions" : text;
@@ -4545,16 +5112,16 @@ async function runLoginScript(endpoint, origin, auth, contextOptions) {
     });
   });
 }
-async function passesAuthCheck(page, check2, status) {
+async function passesAuthCheck(page, check3, status) {
   try {
     if (status === null || status >= 400) return false;
-    if (check2.mustNotRedirectTo) {
-      const forbidden = new URL(check2.mustNotRedirectTo, page.url());
+    if (check3.mustNotRedirectTo) {
+      const forbidden = new URL(check3.mustNotRedirectTo, page.url());
       const actual = new URL(page.url());
       if (actual.origin === forbidden.origin && (actual.pathname === forbidden.pathname || actual.pathname.startsWith(forbidden.pathname.replace(/\/$/, "") + "/"))) return false;
     }
-    if (check2.mustHaveSelector && await page.locator(check2.mustHaveSelector).count() === 0) return false;
-    if (check2.mustNotHaveSelector && await page.locator(check2.mustNotHaveSelector).count() > 0) return false;
+    if (check3.mustHaveSelector && await page.locator(check3.mustHaveSelector).count() === 0) return false;
+    if (check3.mustNotHaveSelector && await page.locator(check3.mustNotHaveSelector).count() > 0) return false;
     return true;
   } catch {
     return false;
@@ -5078,6 +5645,53 @@ ${limitsSection(t, report)}
 }
 
 // lib/scan/engines/axe.ts
+var NAME_PASS_MAX_NODES = 100;
+var NAME_PASS_MAX_HTML = 300;
+var NAME_PASS_MAX_SELECTOR = 300;
+var NAME_RULES = new Set(WEAK_TEXT_RULES);
+function namePassEvidence(passes) {
+  const out = [];
+  if (!Array.isArray(passes)) return out;
+  let budget = NAME_PASS_MAX_NODES;
+  for (const rule of passes) {
+    if (budget <= 0) break;
+    if (!rule || typeof rule !== "object") continue;
+    const { id, nodes } = rule;
+    if (typeof id !== "string" || !NAME_RULES.has(id) || !Array.isArray(nodes)) continue;
+    const kept = [];
+    for (const node of nodes) {
+      if (budget <= 0) break;
+      if (!node || typeof node !== "object") continue;
+      const { target, html } = node;
+      if (typeof html !== "string" || html.length > NAME_PASS_MAX_HTML || !Array.isArray(target)) continue;
+      const parts = target.map((part) => typeof part === "string" ? part : Array.isArray(part) && part.every((p) => typeof p === "string") ? part.join(" ") : "");
+      if (!parts.length || parts.some((part) => !part.trim()) || parts.join(" ").length > NAME_PASS_MAX_SELECTOR) continue;
+      if (!weakSnippet(html)) continue;
+      kept.push({ target: parts, ...nestedTarget(target), html });
+      budget -= 1;
+    }
+    if (kept.length) out.push({ id, nodes: kept });
+  }
+  return out;
+}
+function weakSnippet(html) {
+  const name = accessibleTextFromHtml(html);
+  return !!name && weakTextReason(name.text, name) !== null;
+}
+function fitNamePassEvidence(report, json, maxBytes) {
+  if (axeJsonByteLength(json) <= maxBytes || !report.results?.some((r) => r.passes !== void 0)) return { report, json, stripped: false };
+  const stripped = { ...report, results: report.results.map(({ passes, ...rest }) => {
+    void passes;
+    return rest;
+  }) };
+  return { report: stripped, json: `${JSON.stringify(stripped, null, 2)}
+`, stripped: true };
+}
+function nestedTarget(target) {
+  if (!target.some((part) => Array.isArray(part) && part.length > 1)) return {};
+  if (!target.every((part) => typeof part === "string" || Array.isArray(part) && part.every((p) => typeof p === "string"))) return {};
+  return { axeTarget: target.map((part) => Array.isArray(part) ? part.length === 1 ? part[0] : [...part] : part) };
+}
 function flattenTarget(target) {
   return target.map((part) => Array.isArray(part) ? part.map(String).join(" ") : String(part)).filter((s) => s.trim().length > 0);
 }
@@ -5088,7 +5702,7 @@ function toAxeResults(url, axe, userAgent) {
     tags: [...v.tags],
     help: v.help || v.id,
     helpUrl: v.helpUrl || `https://dequeuniversity.com/rules/axe/${v.id}`,
-    nodes: v.nodes.map((n) => ({ target: flattenTarget(n.target), html: n.html, ...n.impact !== void 0 ? { impact: isImpact(n.impact) ? n.impact : null } : {} })).filter((n) => n.target.length > 0)
+    nodes: v.nodes.map((n) => ({ target: flattenTarget(n.target), ...nestedTarget(n.target), html: n.html, ...n.impact !== void 0 ? { impact: isImpact(n.impact) ? n.impact : null } : {} })).filter((n) => n.target.length > 0)
   })).filter((v) => v.nodes.length > 0);
   return {
     url,
@@ -5098,8 +5712,18 @@ function toAxeResults(url, axe, userAgent) {
     toolOptions: { runOnly: { type: "tag", values: [...AXE_TAGS] } },
     scanConfig: { source: "a11ygate scan", readOnly: true, browser: "chromium", userAgent },
     ...axe.testEnvironment && typeof axe.testEnvironment === "object" ? { testEnvironment: axe.testEnvironment } : {},
-    scanStatus: "complete"
+    scanStatus: "complete",
+    nestedTargets: true,
+    ...withNamePasses(axe.passes)
   };
+}
+function withNamePasses(passes) {
+  try {
+    const evidence = namePassEvidence(passes);
+    return evidence.length ? { passes: evidence } : {};
+  } catch {
+    return {};
+  }
 }
 function createAxeEngine(analyze, userAgent) {
   return {
@@ -5553,15 +6177,15 @@ function stringify(log) {
 `;
 }
 function shrinkSnippets(log, maxChars) {
-  const clip = (value) => value && value.length > maxChars ? `${value.slice(0, maxChars)}\u2026` : value;
+  const clip2 = (value) => value && value.length > maxChars ? `${value.slice(0, maxChars)}\u2026` : value;
   for (const run2 of log.runs) {
     for (const rule of run2.tool.driver.rules) {
       const short = rule.shortDescription;
       const full = rule.fullDescription;
       const help = rule.help;
-      if (short?.text) short.text = clip(short.text);
-      if (full?.text) full.text = clip(full.text);
-      if (help?.text) help.text = clip(help.text);
+      if (short?.text) short.text = clip2(short.text);
+      if (full?.text) full.text = clip2(full.text);
+      if (help?.text) help.text = clip2(help.text);
     }
     for (const result of run2.results) {
       if (result.message.text.length > maxChars) {
@@ -6541,8 +7165,10 @@ async function writeScanReport(report, options, io, engine) {
   const redactor = io.redactor ?? new AuthRedactor();
   for (const value of secretEnvValues(io.env ?? process.env, 1)) redactor.add(value);
   report = redactor.object(report);
-  const json = `${JSON.stringify(report, null, 2)}
-`;
+  const fitted = fitNamePassEvidence(report, `${JSON.stringify(report, null, 2)}
+`, MAX_AXE_JSON_BYTES);
+  report = fitted.report;
+  const json = fitted.json;
   const markdown = scanMarkdown(report, options.reportLang);
   const formatReport = formatReportFromScan(report);
   const extra = [];
@@ -7463,7 +8089,7 @@ async function collectInputs(dir, warn, omitImages = false) {
     const file = path10.join(dir, name);
     if (await regularFile(file)) files.push({ path: `scan/${name}`, data: await readFile5(file), source: "copied" });
   }
-  for (const [sub, pattern, check2] of [
+  for (const [sub, pattern, check3] of [
     ["engines", ENGINE_FILE, (data) => {
       try {
         JSON.parse(Buffer.from(data).toString("utf8"));
@@ -7484,7 +8110,7 @@ async function collectInputs(dir, warn, omitImages = false) {
         continue;
       }
       const data = await readFile5(file);
-      if (!check2(data)) {
+      if (!check3(data)) {
         warn(`Skipped ${sub}/${name}: unexpected content.`);
         continue;
       }
@@ -8425,7 +9051,7 @@ function parseTrendArgs(argv2) {
   if (!options.dir) return { ok: false, error: "Pass the directory of evidence packs: a11ygate trend <dir>." };
   return { ok: true, options };
 }
-var isRecord2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var isRecord3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var optionalString = (v) => v === void 0 || v === null || typeof v === "string";
 function parseManifest(text) {
   let m;
@@ -8434,18 +9060,18 @@ function parseManifest(text) {
   } catch {
     return "not valid JSON.";
   }
-  if (!isRecord2(m)) return "field (top level) must be a JSON object.";
+  if (!isRecord3(m)) return "field (top level) must be a JSON object.";
   if (m.tool !== "a11ygate") return 'field tool must be "a11ygate".';
   if (m.kind !== "evidence-pack") return 'field kind must be "evidence-pack".';
   if (m.schemaVersion !== 1) return "field schemaVersion must be 1.";
   const { timestamps, commit, files } = m;
-  if (!isRecord2(timestamps)) return "field timestamps must be an object.";
+  if (!isRecord3(timestamps)) return "field timestamps must be an object.";
   for (const key of ["scannedAt", "packedAt"]) if (!optionalString(timestamps[key])) return `field timestamps.${key} must be a string.`;
-  if (!isRecord2(commit)) return "field commit must be an object.";
+  if (!isRecord3(commit)) return "field commit must be an object.";
   if (!optionalString(commit.sha)) return "field commit.sha must be a string.";
   if (!Array.isArray(files)) return "field files must be a list.";
   for (const [index, f] of files.entries()) {
-    if (!isRecord2(f)) return `field files[${index}] must be an object.`;
+    if (!isRecord3(f)) return `field files[${index}] must be an object.`;
     if (typeof f.path !== "string") return `field files[${index}].path must be a string.`;
     if (typeof f.sha256 !== "string") return `field files[${index}].sha256 must be a string.`;
   }
@@ -8458,16 +9084,16 @@ function parseManifest(text) {
 function scanReportProblem(report) {
   if (typeof report.startUrl !== "string") return "field startUrl must be a string";
   if (typeof report.verdict !== "string") return "field verdict must be a string";
-  if (!isRecord2(report.counts)) return "field counts must be an object";
+  if (!isRecord3(report.counts)) return "field counts must be an object";
   if (typeof report.counts.pagesScanned !== "number") return "field counts.pagesScanned must be a number";
   for (const [index, p] of report.pages.entries()) {
-    if (!isRecord2(p)) return `field pages[${index}] must be an object`;
+    if (!isRecord3(p)) return `field pages[${index}] must be an object`;
     if (typeof p.url !== "string") return `field pages[${index}].url must be a string`;
     if (!optionalString(p.finalUrl)) return `field pages[${index}].finalUrl must be a string`;
     if (!optionalString(p.scanStatus)) return `field pages[${index}].scanStatus must be a string`;
   }
   if (report.engines !== void 0) {
-    if (!isRecord2(report.engines)) return "field engines must be an object";
+    if (!isRecord3(report.engines)) return "field engines must be an object";
     if (!Array.isArray(report.engines.used)) return "field engines.used must be a list";
     if (!Array.isArray(report.engines.errored)) return "field engines.errored must be a list";
   }
@@ -8501,7 +9127,7 @@ function scanReportFieldHint(text) {
   } catch {
     return "not valid JSON";
   }
-  if (!isRecord2(value)) return "field (top level) must be a JSON object";
+  if (!isRecord3(value)) return "field (top level) must be a JSON object";
   if (value.tool !== "a11ygate") return 'field tool must be "a11ygate"';
   if (value.kind !== "site-scan") return 'field kind must be "site-scan"';
   for (const key of ["pages", "findings"]) if (!Array.isArray(value[key])) return `field ${key} must be a list`;
@@ -10502,7 +11128,7 @@ var DRAFT_LIMITS = {
 };
 
 // lib/modelfix/validate.ts
-var PLACEHOLDER2 = "TODO(a11ygate)";
+var PLACEHOLDER3 = "TODO(a11ygate)";
 var NAME_ATTRS = ["alt", "aria-label", "aria-labelledby", "aria-description", "aria-describedby", "title", "label"];
 var NAME_ATTR = new RegExp(`(?:^|[\\s<])(${NAME_ATTRS.join("|")})\\s*=\\s*("[^"]*"|'[^']*'|\\{[^}]*\\}|[^\\s>]+)`, "gi");
 var PRESENTATION_ATTR = /(?:^|[\s<])(style|class|className|color|bgcolor|background)\s*=\s*("[^"]*"|'[^']*'|\{[^}]*\}|[^\s>]+)/gi;
@@ -10515,7 +11141,7 @@ function attrValues(text, pattern) {
   }
   return values;
 }
-function visibleText(text) {
+function visibleText2(text) {
   return text.replace(/<!--[\s\S]*?-->/g, " ").replace(/\{\/\*[\s\S]*?\*\/\}/g, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 function presentation(text) {
@@ -10523,14 +11149,14 @@ function presentation(text) {
 }
 function requiredReviewFlags(original, replacement) {
   const flags = /* @__PURE__ */ new Set(["model-drafted"]);
-  const nameFlag = (text) => text.includes(PLACEHOLDER2) ? "placeholder-accessible-name" : "generated-accessible-name";
+  const nameFlag = (text) => text.includes(PLACEHOLDER3) ? "placeholder-accessible-name" : "generated-accessible-name";
   const before = attrValues(original, NAME_ATTR);
   for (const [name, values] of attrValues(replacement, NAME_ATTR)) {
     const previous = before.get(name) ?? [];
     for (const value of values) if (!previous.includes(value)) flags.add(nameFlag(value));
   }
-  const textBefore = visibleText(original);
-  const textAfter = visibleText(replacement);
+  const textBefore = visibleText2(original);
+  const textAfter = visibleText2(replacement);
   if (textBefore !== textAfter) {
     flags.add("visible-text-changed");
     flags.add(nameFlag(textAfter));
@@ -10565,7 +11191,7 @@ var PROVIDER_LIMITS = {
   /** Longest cooldown honoured from a provider signal. */
   maxCooldownMs: 24 * 60 * 60 * 1e3
 };
-var PLACEHOLDER3 = "TODO(a11ygate)";
+var PLACEHOLDER4 = "TODO(a11ygate)";
 var NAME_RULE = /^(image-alt|aria-[a-z]+-name)$/;
 var DENIED_PATH = [
   /(^|\/)\.env(\.|$)/i,
@@ -10612,7 +11238,7 @@ var SYSTEM_PROMPT = [
   'Reply with JSON only: {"replacement": string[], "rationale": string}.',
   '"replacement" replaces every line of the snippet; keep indentation and keep all other attributes and text.',
   "Do not add scripts, event handlers, comments that suppress checks, aria-hidden, or hidden content.",
-  `Never write alt, aria-label, title or visible wording yourself. For image-alt and accessible-name rules use a placeholder value that starts with "${PLACEHOLDER3}:" so a person writes the text.`,
+  `Never write alt, aria-label, title or visible wording yourself. For image-alt and accessible-name rules use a placeholder value that starts with "${PLACEHOLDER4}:" so a person writes the text.`,
   "For color-contrast change only colour values, and only when the snippet contains them.",
   '"rationale" is one short plain-text sentence.'
 ].join("\n");
@@ -10663,7 +11289,7 @@ function parseJson(text) {
     return null;
   }
 }
-function isRecord3(value) {
+function isRecord4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function unfence(text) {
@@ -10672,7 +11298,7 @@ function unfence(text) {
 }
 function draftFromModelText(text, request) {
   const body = parseJson(unfence(text));
-  if (!isRecord3(body)) throw new ProviderError("invalid-output", "model reply is not a JSON object", { rejection: "schema" });
+  if (!isRecord4(body)) throw new ProviderError("invalid-output", "model reply is not a JSON object", { rejection: "schema" });
   const { replacement, rationale } = body;
   if (!Array.isArray(replacement) || !replacement.every((line) => typeof line === "string") || typeof rationale !== "string") {
     throw new ProviderError("invalid-output", "model reply does not match the schema", { rejection: "schema" });
@@ -10768,8 +11394,8 @@ function groqAdapter(options = {}) {
         throw httpError("groq", response.status, retryAfterMs, false, false);
       }
       const body = parseJson(await readCapped(response));
-      const choice = isRecord3(body) && Array.isArray(body.choices) ? body.choices[0] : null;
-      const content = isRecord3(choice) && isRecord3(choice.message) ? choice.message.content : null;
+      const choice = isRecord4(body) && Array.isArray(body.choices) ? body.choices[0] : null;
+      const content = isRecord4(choice) && isRecord4(choice.message) ? choice.message.content : null;
       if (typeof content !== "string") throw new ProviderError("invalid-output", "groq: unexpected response shape", { rejection: "schema" });
       return draftFromModelText(content, request);
     }
@@ -10782,15 +11408,15 @@ function maxOf(...values) {
 var GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
 var GEMINI_MODEL = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 function geminiRetryDelay(body) {
-  const error = isRecord3(body) && isRecord3(body.error) ? body.error : null;
+  const error = isRecord4(body) && isRecord4(body.error) ? body.error : null;
   const details = error && Array.isArray(error.details) ? error.details : [];
   for (const detail of details) {
-    if (isRecord3(detail) && typeof detail.retryDelay === "string") return parseDuration(detail.retryDelay);
+    if (isRecord4(detail) && typeof detail.retryDelay === "string") return parseDuration(detail.retryDelay);
   }
   return null;
 }
 function geminiErrorText(body) {
-  const error = isRecord3(body) && isRecord3(body.error) ? body.error : null;
+  const error = isRecord4(body) && isRecord4(body.error) ? body.error : null;
   return error ? `${String(error.status ?? "")} ${String(error.message ?? "")}` : "";
 }
 function geminiAdapter(options = {}) {
@@ -10831,9 +11457,9 @@ function geminiAdapter(options = {}) {
         throw httpError("gemini", response.status, retryAfterMs, quota, regionBlocked);
       }
       const body = parseJson(await readCapped(response));
-      const candidate = isRecord3(body) && Array.isArray(body.candidates) ? body.candidates[0] : null;
-      const parts = isRecord3(candidate) && isRecord3(candidate.content) && Array.isArray(candidate.content.parts) ? candidate.content.parts : null;
-      const text = parts?.map((part) => isRecord3(part) && typeof part.text === "string" ? part.text : "").join("") ?? null;
+      const candidate = isRecord4(body) && Array.isArray(body.candidates) ? body.candidates[0] : null;
+      const parts = isRecord4(candidate) && isRecord4(candidate.content) && Array.isArray(candidate.content.parts) ? candidate.content.parts : null;
+      const text = parts?.map((part) => isRecord4(part) && typeof part.text === "string" ? part.text : "").join("") ?? null;
       if (!text) throw new ProviderError("invalid-output", "gemini: unexpected response shape", { rejection: "schema" });
       return draftFromModelText(text, request);
     }
@@ -10843,11 +11469,11 @@ var CLOUDFLARE_BASE = "https://api.cloudflare.com/client/v4/accounts/";
 var CLOUDFLARE_ACCOUNT = /^[a-f0-9]{32}$/;
 var CLOUDFLARE_MODEL = /^@cf\/[a-z0-9-]+\/[a-z0-9._-]+$/i;
 function cloudflareErrors(body) {
-  const errors = isRecord3(body) && Array.isArray(body.errors) ? body.errors : [];
+  const errors = isRecord4(body) && Array.isArray(body.errors) ? body.errors : [];
   const codes = [];
   let text = "";
   for (const error of errors) {
-    if (!isRecord3(error)) continue;
+    if (!isRecord4(error)) continue;
     if (typeof error.code === "number") codes.push(error.code);
     if (typeof error.message === "string") text += ` ${error.message}`;
   }
@@ -10894,7 +11520,7 @@ function cloudflareAdapter(options = {}) {
         throw httpError("cloudflare", response.status, retryAfterMs, quota, regionBlocked);
       }
       const body = parseJson(await readCapped(response));
-      const result = isRecord3(body) && isRecord3(body.result) ? body.result : null;
+      const result = isRecord4(body) && isRecord4(body.result) ? body.result : null;
       const content = result?.response;
       if (typeof content !== "string") throw new ProviderError("invalid-output", "cloudflare: unexpected response shape", { rejection: "schema" });
       return draftFromModelText(content, request);
@@ -10907,7 +11533,7 @@ function freeTierAdapters(options = {}) {
 
 // lib/modelfix/adapters.ts
 var BUILTIN_ADAPTERS = freeTierAdapters();
-var NAME_RULES = /* @__PURE__ */ new Set([
+var NAME_RULES2 = /* @__PURE__ */ new Set([
   "aria-command-name",
   "aria-dialog-name",
   "aria-input-field-name",
@@ -10940,7 +11566,7 @@ function stubDraft(request) {
     endLine: request.endLine,
     original: [...request.original]
   };
-  if (request.ruleId === "image-alt" || NAME_RULES.has(request.ruleId)) {
+  if (request.ruleId === "image-alt" || NAME_RULES2.has(request.ruleId)) {
     const image = request.ruleId === "image-alt";
     const replacement = image ? addAttribute(request.original, "alt", "TODO(a11ygate): describe this image or confirm it is decorative") : addAttribute(request.original, "aria-label", "TODO(a11ygate): name this control");
     if (!replacement) return null;
@@ -11019,7 +11645,7 @@ async function doctorChecks(options = {}, io = {}) {
   const engines = effective.values.engines;
   const model = effectiveModelFixConfig(effective, env);
   const findings = [];
-  const add = (check2, status, message) => findings.push({ check: check2, status, message, link: GUIDE + sections[check2] });
+  const add = (check3, status, message) => findings.push({ check: check3, status, message, link: GUIDE + sections[check3] });
   add("config", problems.length ? "fail" : config2 === null ? "skipped" : "pass", config2 === null && !problems.length ? "No .a11ygate.yml; defaults apply." : problems.length ? `.a11ygate.yml has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.join(" ")} See ${SCHEMA_PATH}; run a11ygate config validate after fixing.` : `.a11ygate.yml is valid against ${SCHEMA_PATH}.`);
   const target = effective.values.ciTarget;
   if (target) {
@@ -11286,6 +11912,10 @@ function group(results) {
 }
 function scopedFindings(results) {
   return results.flatMap((r) => findingsFromResults([r]).map((f) => ({ ...f, fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint + "|scope:" + scanPageKey(r.url) })));
+}
+function gateFingerprint(ruleId, selector, url) {
+  const fp = fingerprint(ruleId, selector, url);
+  return scanPageKey(url) === pagePath(url) ? fp : fp + "|scope:" + scanPageKey(url);
 }
 function compareScans(current, baseline) {
   const next = group(current), base = group(baseline ?? []);
@@ -12167,9 +12797,9 @@ var LICENSE_RETRY_BACKOFF_MS = LICENSE_CACHE_TTL_MS;
 var LICENSE_PRO_CANCEL_GRACE_DAYS = 35;
 var LICENSE_PRO_CANCEL_GRACE_MS = LICENSE_PRO_CANCEL_GRACE_DAYS * 24 * 60 * 60 * 1e3;
 var LICENSE_VERIFY_TIMEOUT_MS = 5e3;
-var PLACEHOLDER4 = /REPLACE/i;
+var PLACEHOLDER5 = /REPLACE/i;
 function isPlaceholder(value) {
-  return value.trim() === "" || PLACEHOLDER4.test(value);
+  return value.trim() === "" || PLACEHOLDER5.test(value);
 }
 function isConfigured(config2 = TIERS_CONFIG) {
   return config2.tiers.length > 0 && config2.tiers.every((tier) => !isPlaceholder(tier.gumroadProductId) && !isPlaceholder(tier.checkoutUrl));
@@ -12812,12 +13442,33 @@ function reportJson(input) {
         fixed: input.diff.fixedFindings.map(findingJson),
         stillOpen: input.diff.stillOpen.map(findingJson),
         unassessed: (input.diff.unassessed ?? []).map(findingJson)
-      }
+      },
+      // Additive, advisory and only present when warnings exist; never part of verdict or counts.
+      ...input.weakText.length ? { weakText: {
+        advisory: true,
+        notice: WEAK_TEXT_NOTICE,
+        total: input.weakText.length,
+        warnings: input.weakText.slice(0, WEAK_TEXT_MAX_JSON),
+        ...input.weakText.length > WEAK_TEXT_MAX_JSON ? { omitted: input.weakText.length - WEAK_TEXT_MAX_JSON } : {}
+      } } : {}
     },
     null,
     2
   )}
 `;
+}
+function advisoryWeakText(diff, documents, baselineDocuments = []) {
+  try {
+    return collectWeakText({
+      reported: [...diff.newFindings, ...diff.stillOpen],
+      fixed: diff.fixedFindings,
+      passes: namePassNodes(documents),
+      baselineTargets: violationTargets(baselineDocuments),
+      fingerprintOf: gateFingerprint
+    });
+  } catch {
+    return [];
+  }
 }
 async function run(argv2, io = {}) {
   const stdout = io.stdout ?? ((chunk) => process.stdout.write(chunk));
@@ -12929,6 +13580,7 @@ ${debugDetail(error)}`);
   }
   let baselineResults = null;
   let baselineSynthetic = false;
+  let baselineDocuments = [];
   if (options.baseline.length > 0) {
     const baselineRead = await readDocuments(options.baseline, cwd);
     if (!baselineRead.ok) {
@@ -12936,6 +13588,7 @@ ${debugDetail(error)}`);
 `);
       return 2;
     }
+    baselineDocuments = baselineRead.documents;
     const baseline = parseAxeDocuments(baselineRead.documents);
     if (!baseline.ok) {
       stderr(`${baseline.error}
@@ -12965,6 +13618,7 @@ ${debugDetail(error)}`);
   const diff = compareScans(current.results, baselineResults);
   const verdict = gateVerdict(diff.newFindings, options.threshold, diff.coverage);
   const reason = verdict === "INCOMPLETE" ? "Missing, failed or materially incomparable scan coverage prevents a regression PASS." : verdictReason(diff.newFindings, options.threshold);
+  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents, baselineDocuments);
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();
@@ -12976,9 +13630,10 @@ ${debugDetail(error)}`);
     generatedAt,
     reason,
     manualChecks,
-    synthetic: current.synthetic || baselineSynthetic
+    synthetic: current.synthetic || baselineSynthetic,
+    weakText
   });
-  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic });
+  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic, weakText });
   if (options.updateBaseline) {
     if (diff.coverage?.status === "incomplete") {
       stderr("Refusing baseline update: scan coverage is incomplete. Existing baseline is unchanged.\n");
@@ -13042,7 +13697,8 @@ ${debugDetail(error)}`);
       return 2;
     }
   }
-  stdout(options.json === "-" ? json : markdown);
+  const stdoutMarkdown = options.markdown && weakText.length ? prSummaryMarkdown({ projectName, verdict, threshold: options.threshold, diff, generatedAt, reason, manualChecks, synthetic: current.synthetic || baselineSynthetic }) : markdown;
+  stdout(options.json === "-" ? json : stdoutMarkdown);
   return verdict === "FAIL" ? 1 : verdict === "INCOMPLETE" ? 2 : 0;
 }
 

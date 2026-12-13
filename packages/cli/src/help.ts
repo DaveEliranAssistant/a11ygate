@@ -37,7 +37,9 @@ Options:
   -b, --baseline <file>        Baseline axe-core JSON. Repeatable. Omit to treat every current finding as new.
   -t, --threshold <impact>     minor, moderate, serious, or critical. Default: serious.
                                Exit 1 only when a new finding is at or above this impact.
-  -m, --markdown <file>        Also write the Markdown summary to this file. It is always printed.
+  -m, --markdown <file>        Also write the Markdown summary to this file. A summary is always printed;
+                               with --markdown, the printed copy omits the weak-text advisory section,
+                               which is in the file (and in --out-dir's a11ygate.md).
   -j, --json <file>            Write the JSON result to this file. Use - to print JSON instead of Markdown.
       --update-baseline <file> Write a proposed baseline and <file>.review.json with exact accepted findings.
       --manual-evidence <file> Import schemaVersion 1 human evidence separately from automated checks.
@@ -45,6 +47,8 @@ Options:
                                Requires --out-dir. Exit codes are unchanged.
       --out-dir <dir>          Write a11ygate.json and a11ygate.md here, plus any --format files
                                (a11ygate.junit.xml, a11ygate.sarif).
+      --no-weak-text-warning   Omit the advisory "Weak accessible text" section (placeholder or generic
+                               accessible names). It never changes the verdict, exit code or counts.
   -h, --help                   Show this help.
       --version                Show the version.
 

@@ -320,4 +320,9 @@ if (isYes(process.env.A11Y_COMMENT)) {
   }
 }
 
+// process.exit drops output still queued for a pipe (the runner reads the log through one), which cut long
+// gate summaries at a timing-dependent point. Wait until stdout and stderr have flushed, then exit.
+await Promise.all([process.stdout, process.stderr].map((stream) => new Promise((resolve) => {
+  try { stream.write('', () => resolve()); } catch { resolve(); }
+})));
 process.exit(code);

@@ -20,7 +20,7 @@ import { baselineDocument, baselineReview } from '@/lib/export-baseline';
 import { findingGuidance } from '@/lib/guidance';
 import { parseManualEvidence, type ManualCheck } from '@/lib/manual-evidence';
 import { prSummaryMarkdown } from '@/lib/export-markdown';
-import { compareScans } from '@/lib/compare';
+import { compareScans, gateFingerprint } from '@/lib/compare';
 import { gateVerdict, verdictReason } from '@/lib/gate';
 import { axeJsonTooLargeMessage, MAX_AXE_JSON_BYTES } from '@/lib/limits';
 import { parseAxeDocuments } from '@/lib/parse';
@@ -29,6 +29,7 @@ import type { AxeResults, DiffedFinding, Impact, Verdict } from '@/lib/types';
 import { toJunit } from '@/lib/export-junit';
 import { toGitlabCodeQuality } from '@/lib/export-gitlab-codequality';
 import { toSarif } from '@/lib/export-sarif';
+import { collectWeakText, namePassNodes, violationTargets, WEAK_TEXT_MAX_JSON, WEAK_TEXT_NOTICE, type WeakTextWarning } from '@/lib/weak-text';
 import { formatFileName, formatReportFromGate } from '@/lib/report-formats';
 
 import { loadEffectiveConfig } from './effective-config';
@@ -132,6 +133,7 @@ function reportJson(input: {
   currentResults: AxeResults[];
   manualChecks: ManualCheck[];
   synthetic: boolean;
+  weakText: readonly WeakTextWarning[];
 }): string {
   return `${JSON.stringify(
     {
@@ -162,10 +164,36 @@ function reportJson(input: {
         stillOpen: input.diff.stillOpen.map(findingJson),
         unassessed: (input.diff.unassessed ?? []).map(findingJson),
       },
+      // Additive, advisory and only present when warnings exist; never part of verdict or counts.
+      ...(input.weakText.length ? { weakText: {
+        advisory: true,
+        notice: WEAK_TEXT_NOTICE,
+        total: input.weakText.length,
+        warnings: input.weakText.slice(0, WEAK_TEXT_MAX_JSON),
+        ...(input.weakText.length > WEAK_TEXT_MAX_JSON ? { omitted: input.weakText.length - WEAK_TEXT_MAX_JSON } : {}),
+      } } : {}),
     },
     null,
     2,
   )}\n`;
+}
+
+/**
+ * Advisory weak-accessible-text warnings. Any error in this optional path (odd optional evidence in the
+ * input, for example) yields no warnings instead of reaching the gate, so it can never change the exit code.
+ */
+export function advisoryWeakText(diff: Pick<ReturnType<typeof compareScans>, 'newFindings' | 'stillOpen' | 'fixedFindings'>, documents: readonly { text: string }[], baselineDocuments: readonly { text: string }[] = []): WeakTextWarning[] {
+  try {
+    return collectWeakText({
+      reported: [...diff.newFindings, ...diff.stillOpen],
+      fixed: diff.fixedFindings,
+      passes: namePassNodes(documents),
+      baselineTargets: violationTargets(baselineDocuments),
+      fingerprintOf: gateFingerprint,
+    });
+  } catch {
+    return [];
+  }
 }
 
 export async function run(argv: readonly string[], io: RunIo = {}): Promise<number> {
@@ -279,12 +307,14 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
 
   let baselineResults: AxeResults[] | null = null;
   let baselineSynthetic = false;
+  let baselineDocuments: { text: string }[] = [];
   if (options.baseline.length > 0) {
     const baselineRead = await readDocuments(options.baseline, cwd);
     if (!baselineRead.ok) {
       stderr(`${baselineRead.error}\n`);
       return 2;
     }
+    baselineDocuments = baselineRead.documents;
     const baseline = parseAxeDocuments(baselineRead.documents);
     if (!baseline.ok) {
       stderr(`${baseline.error}\n`);
@@ -311,6 +341,8 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
   const reason = verdict === 'INCOMPLETE'
     ? 'Missing, failed or materially incomparable scan coverage prevents a regression PASS.'
     : verdictReason(diff.newFindings, options.threshold);
+  // Advisory only (weak accessible text): computed after the verdict and never read by it.
+  const weakText = options.noWeakTextWarning ? [] : advisoryWeakText(diff, currentRead.documents, baselineDocuments);
   const projectName = inferProjectName(current.results);
   const generatedAt = now().toISOString();
   const version = await readVersion();
@@ -323,8 +355,9 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     reason,
     manualChecks,
     synthetic: current.synthetic || baselineSynthetic,
+    weakText,
   });
-  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic });
+  const json = reportJson({ version, projectName, verdict, threshold: options.threshold, reason, generatedAt, diff, currentResults: current.results, manualChecks, synthetic: current.synthetic || baselineSynthetic, weakText });
 
   if (options.updateBaseline) {
     if (diff.coverage?.status === 'incomplete') {
@@ -388,6 +421,11 @@ export async function run(argv: readonly string[], io: RunIo = {}): Promise<numb
     }
   }
 
-  stdout(options.json === '-' ? json : markdown);
+  // When the summary is written to a file (the Action does this), stdout carries the summary without the
+  // advisory section, so stdout size, and the Action's buffered child-process status, never depend on it.
+  const stdoutMarkdown = options.markdown && weakText.length
+    ? prSummaryMarkdown({ projectName, verdict, threshold: options.threshold, diff, generatedAt, reason, manualChecks, synthetic: current.synthetic || baselineSynthetic })
+    : markdown;
+  stdout(options.json === '-' ? json : stdoutMarkdown);
   return verdict === 'FAIL' ? 1 : verdict === 'INCOMPLETE' ? 2 : 0;
 }

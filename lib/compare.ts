@@ -1,6 +1,6 @@
 import { diffScans } from '@/lib/diff';
 import { findingsFromResults } from '@/lib/parse';
-import { pagePath } from '@/lib/fingerprint';
+import { fingerprint, pagePath } from '@/lib/fingerprint';
 import type { AxeResults, CoverageComparison, DiffedFinding, DiffResult, Finding } from '@/lib/types';
 
 /** Origins may differ between local CI servers. Query/hash state is NOT discarded. */
@@ -23,6 +23,11 @@ function group(results: readonly AxeResults[]): Map<string,AxeResults[]> {
 }
 function scopedFindings(results: readonly AxeResults[]): Finding[] {
   return results.flatMap(r=>findingsFromResults([r]).map(f=>({...f,fingerprint: scanPageKey(r.url) === f.path ? f.fingerprint : f.fingerprint+'|scope:'+scanPageKey(r.url)})));
+}
+/** The fingerprint compareScans gives an element (same rule as scopedFindings); used to look up advisory data. */
+export function gateFingerprint(ruleId: string, selector: string, url: string): string {
+  const fp = fingerprint(ruleId, selector, url);
+  return scanPageKey(url) === pagePath(url) ? fp : fp+'|scope:'+scanPageKey(url);
 }
 /** Compose the existing finding diff with observed page/configuration evidence. */
 export function compareScans(current: readonly AxeResults[], baseline: readonly AxeResults[] | null): DiffResult {

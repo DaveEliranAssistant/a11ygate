@@ -13,6 +13,8 @@ export type CliOptions = {
   manualEvidence?: string;
   formats: ReportFormat[];
   outDir?: string;
+  /** Turns off the advisory weak-accessible-text section. Never affects the gate. */
+  noWeakTextWarning?: boolean;
 };
 
 export type ParsedArgs = { ok: true; options: CliOptions } | { ok: false; error: string };
@@ -66,6 +68,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let outDir: string | undefined;
   let help = false;
   let version = false;
+  let noWeakTextWarning = false;
   let thresholdText: string | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -79,6 +82,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     }
     if (token === '--version') {
       version = true;
+      continue;
+    }
+    if (token === '--no-weak-text-warning') {
+      noWeakTextWarning = true;
       continue;
     }
 
@@ -126,6 +133,6 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 
   return {
     ok: true,
-    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir },
+    options: { help, version: version && !help, current, baseline, threshold, markdown, json, updateBaseline, manualEvidence, formats, outDir, ...(noWeakTextWarning ? { noWeakTextWarning } : {}) },
   };
 }

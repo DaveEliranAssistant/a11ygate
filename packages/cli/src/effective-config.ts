@@ -8,7 +8,7 @@ import { secretEnvValues } from '@/lib/evidence/secrets';
 
 export type ConfigCommand = 'scan' | 'ci' | 'doctor';
 type Env = Readonly<Record<string, string | undefined>>;
-type Wiring = { flag?: string; aliases?: string[]; commands: ConfigCommand[]; default: unknown; env?: string[]; reason?: string };
+type Wiring = { flag?: string; aliases?: string[]; commands: ConfigCommand[]; default: unknown; env?: string[]; reason?: string; /** No A11YGATE_* environment lookup for this key (flag and YAML only). */ noEnv?: true };
 const scan: ConfigCommand[] = ['scan'];
 const reports: ConfigCommand[] = ['scan', 'ci'];
 /** Explicit registry: adding a schema property requires a wiring decision and a drift-test update. */
@@ -19,6 +19,7 @@ export const CONFIG_WIRING: Record<string, Wiring> = {
   changedSince: { flag: '--changed-since', commands: scan, default: null },
   screenshots: { flag: '--screenshots', commands: scan, default: false },
   noScreenshots: { flag: '--no-screenshots', commands: scan, default: false },
+  noWeakTextWarning: { flag: '--no-weak-text-warning', commands: ['ci'], default: false, noEnv: true, reason: 'Advisory section only; never changes the verdict, exit code or counts.' },
   'redact.selectors': { flag: '--redact-selector', commands: scan, default: [] },
   keyboard: { flag: '--keyboard', commands: scan, default: false },
   keyboardBudget: { flag: '--keyboard-budget', commands: scan, default: 100 },
@@ -116,7 +117,7 @@ export function loadEffectiveConfig(command: ConfigCommand, argv: readonly strin
     const value = get(yaml, key);
     if (value !== undefined) { values[key] = value; sources[key] = CONFIG_FILE; }
     if (!wiring.flag) continue; // Repository-only metadata.
-    for (const name of [...(wiring.env ?? []), configEnvName(key)]) {
+    for (const name of [...(wiring.env ?? []), ...(wiring.noEnv ? [] : [configEnvName(key)])]) {
       const text = env[name];
       if (text === undefined || text === '') continue;
       const value = decode(text.trim(), schemaAt(key));
@@ -154,7 +155,7 @@ export function loadEffectiveConfig(command: ConfigCommand, argv: readonly strin
     else if (schema.type === 'boolean' && key !== 'modelFixes') text ??= 'true';
     else if (text === undefined) text = argv[++i];
     if (text === undefined) throw new Error(`${name} needs a value.`);
-    if (['screenshots', 'noScreenshots', 'ignoreRobots', 'autoInteractions', 'keyboard'].includes(key) && token.includes('=')) throw new Error(`${name} takes no value.`);
+    if (['screenshots', 'noScreenshots', 'noWeakTextWarning', 'ignoreRobots', 'autoInteractions', 'keyboard'].includes(key) && token.includes('=')) throw new Error(`${name} takes no value.`);
     let value = key === 'interactions' ? (() => {
       const inline = /^[\[{]/.test(text.trim());
       const source = inline ? '--interactions' : text;

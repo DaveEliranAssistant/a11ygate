@@ -29,6 +29,8 @@ import { createAxeEngine, type AxeLike } from '@/lib/scan/engines/axe';
 import { runEngine } from '@/lib/scan/engines/types';
 import { ContextPool } from '@/lib/scan/context-pool';
 export { toAxeResults } from '@/lib/scan/engines/axe';
+import { fitNamePassEvidence } from '@/lib/scan/engines/axe';
+import { MAX_AXE_JSON_BYTES } from '@/lib/limits';
 import { toJunit } from '@/lib/export-junit';
 import { toGitlabCodeQuality, toGitlabDecided } from '@/lib/export-gitlab-codequality';
 import { toSarif } from '@/lib/export-sarif';
@@ -883,7 +885,10 @@ async function writeScanReport(report: import('@/lib/scan/report').ScanReport, o
   const redactor = io.redactor ?? new AuthRedactor();
   for (const value of secretEnvValues(io.env ?? process.env, 1)) redactor.add(value);
   report = redactor.object(report);
-  const json = `${JSON.stringify(report, null, 2)}\n`;
+  // The optional weak-text pass evidence never pushes a scan JSON over the gate's input limit.
+  const fitted = fitNamePassEvidence(report, `${JSON.stringify(report, null, 2)}\n`, MAX_AXE_JSON_BYTES);
+  report = fitted.report;
+  const json = fitted.json;
   const markdown = scanMarkdown(report, options.reportLang);
 
   const formatReport = formatReportFromScan(report);
