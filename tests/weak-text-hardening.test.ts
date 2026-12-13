@@ -230,6 +230,12 @@ describe('Action invocation under a large advisory (finding 2)', () => {
     // The gate CLI's stdout never carries the advisory when the summary goes to a file.
     const gateStdout = (text: string) => generated(text.slice(text.indexOf('# A11yGate —')));
     expect(on.stdout).not.toContain('Weak accessible text');
+    // The Action log carries the whole summary: run.mjs flushes stdout before it exits. Before that fix, a pipe
+    // reader got a timing-dependent prefix (on Linux the on and off runs were cut at different points).
+    for (const run of [on, off]) {
+      expect(run.stdout.length).toBeGreaterThan(500_000);
+      expect(run.stdout.trimEnd().endsWith(LEGAL_DISCLAIMER)).toBe(true);
+    }
     expectSameText(gateStdout(on.stdout), gateStdout(off.stdout), 'gate stdout');
 
     // Job summary: the advisory is present only when on; removing exactly that section leaves the rest identical.
@@ -246,6 +252,35 @@ describe('Action invocation under a large advisory (finding 2)', () => {
     }
     expect(buildCommentBody(on.summary)).toContain(LEGAL_DISCLAIMER);
   }, 60_000);
+});
+
+describe('fixed-element attribution with repeated controls (round 3, finding 1)', () => {
+  it('ci never reports a sibling card\'s weak name for the card that was fixed, in either pass order or from scan evidence', async () => {
+    const url = 'http://127.0.0.1:4173/cart';
+    const rule = { id: 'button-name', impact: 'critical', tags: ['wcag2a', 'wcag412'], help: 'Buttons must have discernible text', helpUrl: 'https://dequeuniversity.com/rules/axe/4.14/button-name' };
+    const base = { url, testEngine: { version: '4.14.0' }, toolOptions: { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } } };
+    const baseline = [{ ...base, timestamp: '2026-12-01T09:00:00.000Z', violations: [{ ...rule, nodes: [{ target: ['.card:nth-child(1) button'], html: '<button></button>' }] }] }];
+    const strong = { target: ['.card:nth-child(1) button'], html: '<button>Checkout</button>' };
+    const weak = { target: ['.card:nth-child(2) button'], html: '<button>button</button>' };
+    const currents = [
+      [{ ...base, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes: [{ ...rule, nodes: [weak, strong] }] }],
+      [{ ...base, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes: [{ ...rule, nodes: [strong, weak] }] }],
+      // A11yGate scan JSON stores only weak pass names, so the strong pass is absent here.
+      { results: [{ ...base, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes: [{ ...rule, nodes: [weak] }] }] },
+    ];
+    for (const current of currents) {
+      const { on, off } = await gateBoth(current, baseline);
+      expectSameGate(on, off);
+      expect(on.code).toBe(0);
+      expect(on.json.counts).toEqual({ new: 0, fixed: 1, stillOpen: 0 });
+      expect(on.json).not.toHaveProperty('weakText');
+      expect(on.markdown).not.toContain('Weak accessible text');
+    }
+    // Control: when the second card is the one that was fixed, its own weak name is reported.
+    const secondBaseline = [{ ...baseline[0]!, violations: [{ ...rule, nodes: [{ target: ['.card:nth-child(2) button'], html: '<button></button>' }] }] }];
+    const { on } = await gateBoth(currents[1], secondBaseline);
+    expect(on.json.weakText.warnings.map((w: WeakTextWarning) => [w.selector, w.text])).toEqual([['.card:nth-child(2) button', 'button']]);
+  });
 });
 
 describe('scan output keeps bounded name evidence for ci (finding 3; round 2 findings 1, 2, 4)', () => {
