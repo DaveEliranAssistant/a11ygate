@@ -150,17 +150,38 @@ describe('volume is bounded (findings 2 and 5)', () => {
   });
 });
 
+/** Removes only the advisory section (its heading up to the next level-2 heading); everything else is kept. */
+function withoutAdvisory(markdown: string): string {
+  const start = markdown.indexOf(HEADING);
+  if (start < 0) return markdown;
+  const next = markdown.indexOf('\n## ', start + HEADING.length);
+  return next < 0 ? markdown.slice(0, start) : markdown.slice(0, start) + markdown.slice(next + 1);
+}
+
+/** Byte-identity with a small, readable report on mismatch (vitest clips very long string diffs). */
+function expectSameText(actual: string, expected: string, label: string) {
+  if (actual === expected) return;
+  let i = 0;
+  while (i < actual.length && i < expected.length && actual[i] === expected[i]) i += 1;
+  expect({ label, firstDifferenceAt: i, actualLength: actual.length, expectedLength: expected.length, actual: actual.slice(Math.max(0, i - 120), i + 120), expected: expected.slice(Math.max(0, i - 120), i + 120) })
+    .toEqual({ label, firstDifferenceAt: -1 });
+}
+
 describe('Action invocation under a large advisory (finding 2)', () => {
   // Runs the shipped Action entry point (action/run.mjs → action/dist/cli.mjs through buffered spawnSync,
   // exactly as in GitHub Actions) with and without the advisory, and compares what the Action reads back.
-  it('the exit code, the outputs and the job summary counts are the same with the advisory on and off', async () => {
+  // The real invariant: exit code, verdict, counts, SARIF, JUnit, GitLab Code Quality and the job summary are
+  // the same with the advisory on and off; only the advisory section of the summary may differ.
+  it('the exit code, verdict, counts, sidecars and the job summary outside the advisory are the same on and off', async () => {
     const { baseline, current } = manyWeakButtons(1000);
-    const results: { status: number | null; stdout: string; outputs: string; summary: string; result: Record<string, unknown> }[] = [];
+    type ActionRun = { status: number | null; stdout: string; outputs: string; summary: string; result: Record<string, unknown>; sarif: string; junit: string; cq: string };
+    const results: ActionRun[] = [];
     for (const off of [false, true]) {
       const workspace = await tempDir();
       await writeFile(path.join(workspace, 'current.json'), JSON.stringify(current));
       await writeFile(path.join(workspace, 'baseline.json'), JSON.stringify(baseline));
-      if (off) await writeFile(path.join(workspace, '.a11ygate.yml'), 'noWeakTextWarning: true\n');
+      // Sidecars come from repository config, the same way a consumer repository enables them.
+      await writeFile(path.join(workspace, '.a11ygate.yml'), `outDir: sidecars\nformats: [sarif, junit, gitlab-codequality]\n${off ? 'noWeakTextWarning: true\n' : ''}`);
       await writeFile(path.join(workspace, 'outputs.txt'), '');
       await writeFile(path.join(workspace, 'step-summary.md'), '');
       const child = spawnSync(process.execPath, [path.join(ROOT, 'action', 'run.mjs')], {
@@ -170,28 +191,59 @@ describe('Action invocation under a large advisory (finding 2)', () => {
         // A minimal environment: no token, so nothing is posted; no inherited A11Y*/GITHUB* settings.
         env: { PATH: process.env.PATH ?? '', HOME: workspace, GITHUB_WORKSPACE: workspace, RUNNER_TEMP: workspace, GITHUB_OUTPUT: path.join(workspace, 'outputs.txt'), GITHUB_STEP_SUMMARY: path.join(workspace, 'step-summary.md'), A11Y_CURRENT: 'current.json', A11Y_BASELINE: 'baseline.json', A11Y_COMMENT: 'false' } as unknown as NodeJS.ProcessEnv,
       });
+      const read = (name: string) => readFile(path.join(workspace, name), 'utf8');
       results.push({
         status: child.status,
-        // The doctor preflight reports the .a11ygate.yml itself; compare the gate CLI's own stdout.
-        stdout: child.stdout.slice(child.stdout.indexOf('# A11yGate —')).replace(/Generated: \S+/g, 'Generated: <t>'),
-        outputs: await readFile(path.join(workspace, 'outputs.txt'), 'utf8'),
-        summary: await readFile(path.join(workspace, 'step-summary.md'), 'utf8'),
-        result: JSON.parse(await readFile(path.join(workspace, 'a11ygate-result.json'), 'utf8')),
+        stdout: child.stdout,
+        outputs: await read('outputs.txt'),
+        summary: await read('step-summary.md'),
+        result: JSON.parse(await read('a11ygate-result.json')),
+        sarif: await read('sidecars/a11ygate.sarif'),
+        junit: await read('sidecars/a11ygate.junit.xml'),
+        cq: await read('sidecars/a11ygate.gitlab-codequality.json'),
       });
     }
-    const [on, off] = results as [typeof results[0], typeof results[0]];
+    const [on, off] = results as [ActionRun, ActionRun];
+    const generated = (text: string) => text.replace(/Generated: \S+/g, 'Generated: <t>');
+    const junitTime = (text: string) => text.replace(/timestamp="[^"]*"/g, 'timestamp="<t>"');
+
+    // Exit code, Action outputs, verdict and counts.
     expect(on.status).toBe(0);
-    expect(off.status).toBe(0);
+    expect(off.status).toBe(on.status);
     expect(on.outputs).toBe(off.outputs);
     expect(on.outputs).toContain('exit-code=0');
     expect(on.outputs).toContain('verdict=PASS');
     expect(on.outputs).toContain('fixed=1000');
-    expect(on.stdout.length).toBeGreaterThan(50_000);
-    expect(on.stdout).toBe(off.stdout);
+    expect(on.result.verdict).toBe('PASS');
+    expect(off.result.verdict).toBe(on.result.verdict);
+    expect(on.result.counts).toEqual({ new: 0, fixed: 1000, stillOpen: 0 });
+    expect(off.result.counts).toEqual(on.result.counts);
+    expect(on.result).toHaveProperty('weakText');
+    expect(off.result).not.toHaveProperty('weakText');
+
+    // SARIF, JUnit (suite timestamp normalized) and GitLab Code Quality are byte-identical.
+    expect(on.sarif.length).toBeGreaterThan(0);
+    expectSameText(on.sarif, off.sarif, 'SARIF');
+    expectSameText(junitTime(on.junit), junitTime(off.junit), 'JUnit');
+    expectSameText(on.cq, off.cq, 'GitLab Code Quality');
+
+    // The gate CLI's stdout never carries the advisory when the summary goes to a file.
+    const gateStdout = (text: string) => generated(text.slice(text.indexOf('# A11yGate —')));
+    expect(on.stdout).not.toContain('Weak accessible text');
+    expectSameText(gateStdout(on.stdout), gateStdout(off.stdout), 'gate stdout');
+
+    // Job summary: the advisory is present only when on; removing exactly that section leaves the rest identical.
+    expect(on.summary.length).toBeGreaterThan(50_000);
     expect(on.summary).toContain(HEADING);
     expect(off.summary).not.toContain('Weak accessible text');
-    expect(on.summary.replace(STRIP, '').replace(/Generated: \S+/, '')).toBe(off.summary.replace(/Generated: \S+/, ''));
-    expect(on.result.counts).toEqual(off.result.counts);
+    expect(withoutAdvisory(on.summary)).not.toContain('Weak accessible text');
+    expect(withoutAdvisory(on.summary).length).toBeLessThan(on.summary.length);
+    expectSameText(generated(withoutAdvisory(on.summary)), generated(off.summary), 'job summary without the advisory');
+    for (const summary of [on.summary, off.summary]) {
+      expect(summary).toContain('| New | 0 |');
+      expect(summary).toContain('| Fixed | 1000 |');
+      expect(summary).toContain('| Still open | 0 |');
+    }
     expect(buildCommentBody(on.summary)).toContain(LEGAL_DISCLAIMER);
   }, 60_000);
 });
