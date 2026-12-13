@@ -197,31 +197,82 @@ function attributes(startTag: string): Attributes {
   return attrs;
 }
 
-/**
- * Inner markup whose contribution to the name a regex cannot resolve: hidden content (hidden, inline
- * display/visibility styles, visually-hidden classes), nested names (aria-label/labelledby/role, e.g. an
- * <img aria-label> inside a button) and embedded controls. The reader returns null for these.
- */
-const UNRESOLVED_INNER = /<[a-z][\w:-]*\b[^>]*\b(hidden\b|aria-label\b|aria-labelledby\b|aria-describedby\b|role\s*=|style\s*=\s*["'][^"']*(display|visibility|clip|font-size\s*:\s*0)|class\s*=\s*["'][^"']*\b(sr-only|visually-hidden|visuallyhidden|screen-reader|a11y-hidden|hidden|offscreen)\b)|<(input|select|textarea|object|iframe|slot|canvas)\b/i;
+/** Inner elements whose contribution to the name a snippet cannot resolve: embedded controls, scripts,
+ * templates, slots and nested graphics. */
+const UNRESOLVED_TAGS = new Set(['input', 'select', 'textarea', 'object', 'iframe', 'embed', 'slot', 'canvas', 'svg', 'math',
+  'script', 'style', 'template', 'noscript', 'video', 'audio', 'button', 'label', 'output', 'meter', 'progress']);
+/** Attributes on an inner element that change (or may change) what it contributes to the name. */
+const UNRESOLVED_ATTRS = ['hidden', 'aria-label', 'aria-labelledby', 'aria-describedby', 'role', 'inert', 'title'];
+const HIDING_STYLE = /(display|visibility|clip|content-visibility|opacity|font-size\s*:\s*0|text-indent|position\s*:\s*(absolute|fixed))/i;
+const HIDING_CLASS = /(^|\s)(sr-only|visually-hidden|visuallyhidden|screen-reader[\w-]*|a11y-hidden|hidden|offscreen|invisible|hide[\w-]*)(\s|$)/i;
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 
-/** Visible text of inner markup plus whether all of it came from the alt of inner images; null when unsure. */
+/**
+ * Visible text of inner markup plus whether all of it came from the alt of inner images; null when unsure.
+ * A small quote-aware tokenizer: attribute values are read as values (text such as data-note="aria-hidden=true"
+ * inside a quoted value never counts as an attribute), tags must balance, and anything whose contribution to
+ * the name cannot be resolved from the snippet alone makes the reader return null.
+ */
 function visibleText(inner: string): { text: string; fromImgAlt: boolean } | null {
-  const withoutHidden = inner
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<([a-z][\w-]*)\b[^>]*\baria-hidden\s*=\s*["']?true["']?[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
-  if (/aria-hidden/i.test(withoutHidden) || UNRESOLVED_INNER.test(withoutHidden)) return null;
-  // An <img> inside a link/button contributes its alt to the name.
-  const withAlt = withoutHidden.replace(/<img\b[^>]*>/gi, (tag) => ` ${attributes(tag).get('alt') ?? ''} `);
-  const text = normalizeName(decodeEntities(withAlt.replace(/<[^>]*>/g, ' ')));
-  const withoutAlt = normalizeName(decodeEntities(withoutHidden.replace(/<[^>]*>/g, ' ')));
-  return { text, fromImgAlt: !!text && !withoutAlt };
+  const token = /<!--[\s\S]*?-->|<\/([a-z][\w:-]*)\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|([^<]+)|</gi;
+  const stack: { tag: string; hidden: boolean }[] = [];
+  const withAlt: string[] = [];
+  const withoutAlt: string[] = [];
+  for (const m of inner.matchAll(token)) {
+    const [whole, endTag, startTag, rest, text] = m;
+    const hidden = stack.length > 0 && stack[stack.length - 1]!.hidden;
+    if (whole.startsWith('<!--')) continue;
+    if (endTag !== undefined) {
+      const top = stack.pop();
+      if (!top || top.tag !== endTag.toLowerCase()) return null;
+      continue;
+    }
+    if (startTag !== undefined) {
+      const tag = startTag.toLowerCase();
+      const attrs = attributes(whole);
+      const selfClosed = /\/\s*$/.test(rest ?? '');
+      const ariaHidden = attrs.get('aria-hidden');
+      let hides = hidden;
+      if (!hidden) {
+        if (ariaHidden !== undefined) {
+          if (ariaHidden.trim().toLowerCase() !== 'true') return null;
+          hides = true;
+        } else {
+          if (UNRESOLVED_TAGS.has(tag) || UNRESOLVED_ATTRS.some((a) => attrs.get(a) !== undefined)) return null;
+          if (HIDING_STYLE.test(attrs.get('style') ?? '') || HIDING_CLASS.test(attrs.get('class') ?? '')) return null;
+          if (tag === 'img') {
+            const alt = attrs.get('alt') ?? '';
+            withAlt.push(alt);
+          }
+        }
+      }
+      if (!VOID_TAGS.has(tag) && !selfClosed) stack.push({ tag, hidden: hides });
+      continue;
+    }
+    if (text !== undefined) {
+      if (!hidden) {
+        const decoded = decodeEntities(text);
+        withAlt.push(decoded);
+        withoutAlt.push(decoded);
+      }
+      continue;
+    }
+    return null; // a stray "<"
+  }
+  if (stack.length) return null;
+  const all = normalizeName(withAlt.join(' '));
+  return { text: all, fromImgAlt: !!all && !normalizeName(withoutAlt.join(' ')) };
 }
 
 export type SnippetName = { text: string; tag: string; role?: string; src?: string; type?: string; kind?: ElementKind; source: string };
 
 /** Form fields take their name from a <label> elsewhere in the page, so only aria-label is trusted. */
 const FIELD_TAGS = new Set(['input', 'select', 'textarea']);
+/** ARIA roles whose accessible name may come from their contents (WAI-ARIA "name from: contents"). */
+const CONTENT_ROLES = new Set(['button', 'cell', 'checkbox', 'columnheader', 'gridcell', 'heading', 'link', 'menuitem',
+  'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'row', 'rowheader', 'switch', 'tab', 'tooltip', 'treeitem']);
+/** Elements whose implicit role takes its name from contents. */
+const CONTENT_TAGS = new Set(['a', 'button', 'summary']);
 
 /**
  * Best-effort accessible name from a snippet. Returns null when the name cannot be read from the
@@ -252,7 +303,10 @@ export function accessibleTextFromHtml(html: string): SnippetName | null {
   }
   if (FIELD_TAGS.has(tag)) return null;
   const voidish = /^(img|area|iframe|frame|object|embed)$/.test(tag);
-  if (!voidish) {
+  // Contents only name an element whose role allows it: <div role="img" title="Floor plan">icon</div> is named
+  // "Floor plan" by browsers, not "icon". An explicit role decides; otherwise the tag's implicit role does.
+  const nameFromContents = role ? CONTENT_ROLES.has(role) : CONTENT_TAGS.has(tag);
+  if (!voidish && (tag === 'svg' || nameFromContents)) {
     const closing = source.toLowerCase().lastIndexOf(`</${tag}`);
     // A cut-off snippet (axe shortens long markup) can still give a start-tag name above, but its visible
     // text may be incomplete, so it is not read and the reader stays quiet.

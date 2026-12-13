@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { serveFixture } from './scan-server';
+import { accessibleTextFromHtml, weakTextReason } from '../lib/weak-text';
 
 // A real Chromium + axe scan of a "before" and an "after" page, then the ci gate on the two scan reports:
 // the advisory names the weak names that replaced missing ones; the gate result is the same with it off.
@@ -43,7 +44,9 @@ test.describe('weak accessible text advisory from a real scan', () => {
       } finally { await server.close(); }
     }
     const scan = JSON.parse(await readFile(path.join(dir, 'after', 'a11ygate-scan.json'), 'utf8'));
-    expect(scan.results[0].passes.map((r: { id: string }) => r.id)).toEqual(expect.arrayContaining(['image-alt', 'link-name', 'button-name']));
+    // Only potentially weak names are kept as evidence; strong names ("Add to cart", "Save document More",
+    // the role="img" title "Office floor plan") are not stored.
+    expect(scan.results[0].passes.map((r: { id: string }) => r.id).sort()).toEqual(['image-alt', 'link-name']);
 
     const gate = (extra: string[]) => runCli(['ci', '--current', 'after/a11ygate-scan.json', '--baseline', 'before/a11ygate-scan.json', '--json', '-', ...extra], dir);
     const on = await gate([]);
@@ -53,7 +56,7 @@ test.describe('weak accessible text advisory from a real scan', () => {
     const offJson = JSON.parse(off.stdout);
     expect(onJson.verdict).toBe(offJson.verdict);
     expect(onJson.counts).toEqual(offJson.counts);
-    expect(onJson.counts.fixed).toBeGreaterThanOrEqual(3);
+    expect(onJson.counts.fixed).toBeGreaterThanOrEqual(5);
     expect(offJson).not.toHaveProperty('weakText');
     const flagged = onJson.weakText.warnings.map((w: { ruleId: string; text: string }) => `${w.ruleId}:${w.text}`).sort();
     expect(flagged).toEqual(['image-alt:image', 'link-name:click here']);
@@ -61,5 +64,20 @@ test.describe('weak accessible text advisory from a real scan', () => {
     const md = await runCli(['ci', '--current', 'after/a11ygate-scan.json', '--baseline', 'before/a11ygate-scan.json'], dir);
     expect(md.stdout).toContain('## Weak accessible text (advisory)');
     expect(md.stdout).not.toContain('"Add to cart"');
+  });
+
+  // Round 2: the snippet reader agrees with Chromium's computed name for markup a regex used to misread.
+  test('snippet reader matches Chromium names for quoted attribute text and role="img" with title', async ({ page }) => {
+    const server = await serveFixture(path.join(fixtures, 'after'));
+    try {
+      await page.goto(`${server.origin}/`);
+      for (const [selector, role, name] of [['button.save', 'button', 'Save document More'], ['div.plan', 'img', 'Office floor plan']] as const) {
+        await expect(page.getByRole(role, { name, exact: true })).toHaveCount(1);
+        const html = await page.locator(selector).evaluate((el) => el.outerHTML);
+        const read = accessibleTextFromHtml(html);
+        expect(read?.text).toBe(name);
+        expect(weakTextReason(read!.text, read!)).toBeNull();
+      }
+    } finally { await server.close(); }
   });
 });

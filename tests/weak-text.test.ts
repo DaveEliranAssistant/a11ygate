@@ -122,6 +122,12 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
     ['<iframe src="/map" title="iframe"></iframe>', 'iframe', 'title'],
     // Entities are decoded once (no double decoding); NFKC folds the ellipsis character to three dots.
     ['<a href="/x">&amp;hellip;&#8230;</a>', '&hellip;...', 'text'],
+    // Round 2: quoted attribute values are values, not attributes (Chromium: "Save document More").
+    ['<button><span data-note="aria-hidden=true">Save document</span> More</button>', 'Save document More', 'text'],
+    ['<a href="/x"><span data-x=\'<b role="img">\'>Pricing</span> details</a>', 'Pricing details', 'text'],
+    // Round 2: role="img" does not take its name from contents (Chromium: "Office floor plan").
+    ['<div role="img" title="Office floor plan">icon</div>', 'Office floor plan', 'title'],
+    ['<span role="link" tabindex="0">read more</span>', 'read more', 'text'],
   ])('%s → %j', (html, text, source) => {
     expect(accessibleTextFromHtml(html)).toMatchObject({ text, source });
   });
@@ -134,6 +140,10 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
     '<a href="/x">Read more<span class="sr-only"> about pricing</span></a>', '<a href="/x">More<span style="display:none">x</span></a>',
     '<button>Click here<span role="img" aria-label="cart">🛒</span></button>', '<button>Click here <input value="x"></button>',
     '<a href="/x">More<span aria-hidden="false">x</span></a>',
+    // Round 2: no name from contents for these roles, unbalanced or stray markup, nested graphics and titles.
+    '<div role="img">icon</div>', '<span role="img"><b>image</b></span>', '<div role="progressbar">loading</div>',
+    '<button role="img">icon</button>', '<a href="/x"><b>here</a>', '<a href="/x">here < there</a>',
+    '<button><svg><title>icon</title></svg></button>', '<a href="/x"><span title="Pricing">here</span></a>',
     // Form fields: an external <label> may name them, so title/text are not trusted.
     '<input type="text" title="button">', '<select title="Input"><option>Input</option></select>', '<textarea title="test"></textarea>',
   ])('returns null when the name cannot be read: %s', (html) => {
