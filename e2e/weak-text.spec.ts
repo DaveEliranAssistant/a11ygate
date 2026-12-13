@@ -72,6 +72,53 @@ test.describe('weak accessible text advisory from a real scan', () => {
     expect(md.stdout).not.toContain('"Add to cart"');
   });
 
+  // Round 5: an unnamed button inside <iframe id="host"> (axe target ["#host","button"]) and a different button in
+  // the open shadow root of <div id="host"> (axe target [["#host","button"]]) both flatten to `#host button`.
+  // The advisory must not give the removed iframe button the shadow button's name. Control: shadow → shadow.
+  test('scan → scan → ci keeps iframe and shadow-root buttons apart (round 5), with a same-structure control', async () => {
+    for (const state of ['frame-before', 'shadow-before', 'shadow-after']) {
+      const server = await serveFixture(path.join(fixtures, state));
+      try {
+        const result = await runCli(['scan', `${server.origin}/`, '--delay-ms', '0', '--out-dir', state], dir);
+        expect([0, 1], result.stderr).toContain(result.code);
+      } finally { await server.close(); }
+    }
+    const read = async (state: string) => {
+      const { results } = JSON.parse(await readFile(path.join(dir, state, 'a11ygate-scan.json'), 'utf8'));
+      expect(results).toHaveLength(1);
+      return results[0];
+    };
+    const nodeOf = (result: { violations: { id: string; nodes: unknown[] }[] }) => result.violations.find((v) => v.id === 'button-name')?.nodes[0];
+    // Real axe output, as recorded by the scan: same flat selector, different structure.
+    expect(nodeOf(await read('frame-before'))).toMatchObject({ target: ['#host', 'button'] });
+    expect(nodeOf(await read('frame-before'))).not.toHaveProperty('axeTarget');
+    expect(nodeOf(await read('shadow-before'))).toMatchObject({ target: ['#host button'], axeTarget: [['#host', 'button']] });
+    const after = await read('shadow-after');
+    expect(after.nestedTargets).toBe(true);
+    expect(after.passes.find((r: { id: string }) => r.id === 'button-name').nodes).toEqual([{ target: ['#host button'], axeTarget: [['#host', 'button']], html: '<button type="button">button</button>' }]);
+
+    const gate = (baseline: string, extra: string[]) => runCli(['ci', '--current', 'shadow-after/a11ygate-scan.json', '--baseline', `${baseline}/a11ygate-scan.json`, '--json', '-', ...extra], dir);
+    for (const baseline of ['frame-before', 'shadow-before']) {
+      const on = await gate(baseline, []);
+      const off = await gate(baseline, ['--no-weak-text-warning']);
+      expect(on.code, on.stderr).toBe(0);
+      expect(off.code, off.stderr).toBe(0);
+      const onJson = JSON.parse(on.stdout);
+      const offJson = JSON.parse(off.stdout);
+      expect(onJson.verdict).toBe('PASS');
+      expect(offJson.verdict).toBe('PASS');
+      expect(onJson.counts).toEqual({ new: 0, fixed: 1, stillOpen: 0 });
+      expect(offJson.counts).toEqual(onJson.counts);
+      expect(offJson).not.toHaveProperty('weakText');
+      if (baseline === 'frame-before') {
+        // A different element (the iframe was removed): no attribution.
+        expect(onJson).not.toHaveProperty('weakText');
+      } else {
+        expect(onJson.weakText.warnings.map((w: { scope: string; ruleId: string; selector: string; text: string }) => [w.scope, w.ruleId, w.selector, w.text])).toEqual([['fixed', 'button-name', '#host button', 'button']]);
+      }
+    }
+  });
+
   // Round 2: the snippet reader agrees with Chromium's computed name for markup a regex used to misread.
   test('snippet reader matches Chromium names for quoted attribute text, role="img" with title and an SVG with a nested title', async ({ page }) => {
     const server = await serveFixture(path.join(fixtures, 'after'));

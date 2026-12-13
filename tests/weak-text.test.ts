@@ -6,7 +6,7 @@ import { gateFingerprint } from '@/lib/compare';
 import { DISCLAIMER, LEGAL_DISCLAIMER } from '@/lib/copy';
 import { prSummaryMarkdown, weakTextSection } from '@/lib/export-markdown';
 import { diffScans } from '@/lib/diff';
-import { accessibleTextFromHtml, collectWeakText, namePassNodes, WEAK_TEXT_RULES, weakTextReason } from '@/lib/weak-text';
+import { accessibleTextFromHtml, collectWeakText, namePassNodes, targetKey, violationTargets, WEAK_TEXT_RULES, weakTextReason } from '@/lib/weak-text';
 import { run } from '@/packages/cli/src/run';
 import { parseArgs } from '@/packages/cli/src/args';
 import { loadEffectiveConfig } from '@/packages/cli/src/effective-config';
@@ -163,6 +163,13 @@ describe('accessibleTextFromHtml (snippet reader)', () => {
 
 describe('collectWeakText', () => {
   const f = (over: Partial<Finding> & Pick<Finding, 'fingerprint' | 'ruleId'>) => makeFinding({ url: 'https://shop.test/p', path: '/p', ...over });
+  type PlainPass = { ruleId: string; url: string; selector: string; html: string };
+  /** Single-frame, light-DOM targets: each selector is its whole axe target (`[selector]`) on both sides. */
+  const collect = (input: { reported: Finding[]; fixed: Finding[]; passes: PlainPass[]; fingerprintOf: typeof gateFingerprint }) => collectWeakText({
+    ...input,
+    passes: input.passes.map((p) => ({ ...p, target: targetKey([p.selector]) })),
+    baselineTargets: new Map(input.fixed.map((x) => [`${x.ruleId}\u0000${x.url}\u0000${x.selector}`, new Set([targetKey([x.selector])])])),
+  });
 
   it('checks reported name-rule findings and fixed findings via current passes; ignores other rules', () => {
     const reported = [
@@ -178,7 +185,7 @@ describe('collectWeakText', () => {
       { ruleId: 'image-alt', url: 'http://localhost:3000/p', selector: 'img.hero', html: '<img class="hero" src="h.jpg" alt="h.jpg">' },
       { ruleId: 'button-name', url: 'https://shop.test/p', selector: '.ok', html: '<button class="ok">Close</button>' },
     ];
-    const warnings = collectWeakText({ reported, fixed, passes, fingerprintOf: gateFingerprint });
+    const warnings = collect({ reported, fixed, passes, fingerprintOf: gateFingerprint });
     expect(warnings.map((w) => [w.scope, w.ruleId, w.selector, w.text, w.kind])).toEqual([
       ['fixed', 'image-alt', 'img.hero', 'h.jpg', 'file-name'],
       ['reported', 'link-name', 'a.a', 'link', 'element-type'],
@@ -189,8 +196,8 @@ describe('collectWeakText', () => {
     const fixed = [f({ ruleId: 'image-alt', url: 'https://shop.test/p?tab=2', selector: 'img', fingerprint: gateFingerprint('image-alt', 'img', 'https://shop.test/p?tab=2'), html: '<img>' })];
     const other = [{ ruleId: 'image-alt', url: 'https://shop.test/p', selector: 'img', html: '<img alt="image">' }];
     const same = [{ ruleId: 'image-alt', url: 'https://shop.test/p?tab=2', selector: 'img', html: '<img alt="image">' }];
-    expect(collectWeakText({ reported: [], fixed, passes: other, fingerprintOf: gateFingerprint })).toEqual([]);
-    expect(collectWeakText({ reported: [], fixed, passes: same, fingerprintOf: gateFingerprint })).toHaveLength(1);
+    expect(collect({ reported: [], fixed, passes: other, fingerprintOf: gateFingerprint })).toEqual([]);
+    expect(collect({ reported: [], fixed, passes: same, fingerprintOf: gateFingerprint })).toHaveLength(1);
   });
 
   it('repeated controls: never shows a sibling\'s name for a fixed finding, whatever the pass order (round 3, finding 1)', () => {
@@ -204,22 +211,22 @@ describe('collectWeakText', () => {
     const weak = { ruleId: 'button-name', url, selector: second, html: '<button>button</button>' };
     for (const passes of [[weak, strong], [strong, weak]]) {
       // The first card was fixed with a real name: no warning, even though a weak sibling passes too.
-      expect(collectWeakText({ reported: [], fixed: fixedAt(first), passes, fingerprintOf: gateFingerprint })).toEqual([]);
+      expect(collect({ reported: [], fixed: fixedAt(first), passes, fingerprintOf: gateFingerprint })).toEqual([]);
       // The second card was fixed with "button": the warning names that card, not the first one.
-      const warnings = collectWeakText({ reported: [], fixed: fixedAt(second), passes, fingerprintOf: gateFingerprint });
+      const warnings = collect({ reported: [], fixed: fixedAt(second), passes, fingerprintOf: gateFingerprint });
       expect(warnings.map((w) => [w.selector, w.text])).toEqual([[second, 'button']]);
     }
     // Stored scan evidence keeps only weak names, so the strong pass can be missing: still no attribution.
-    expect(collectWeakText({ reported: [], fixed: fixedAt(first), passes: [weak], fingerprintOf: gateFingerprint })).toEqual([]);
+    expect(collect({ reported: [], fixed: fixedAt(first), passes: [weak], fingerprintOf: gateFingerprint })).toEqual([]);
     // Generated ids are dropped from fingerprints as well; a different id is a different element here.
     const fixedId = [f({ ruleId: 'button-name', url, path: '/cart', selector: '#react-1a2b3c button', fingerprint: gateFingerprint('button-name', '#react-1a2b3c button', url), html: '<button></button>' })];
-    expect(collectWeakText({ reported: [], fixed: fixedId, passes: [{ ...weak, selector: '#react-9f8e7d button' }], fingerprintOf: gateFingerprint })).toEqual([]);
+    expect(collect({ reported: [], fixed: fixedId, passes: [{ ...weak, selector: '#react-9f8e7d button' }], fingerprintOf: gateFingerprint })).toEqual([]);
     // Selectors are compared verbatim: a different combinator or different whitespace is a different selector.
-    expect(collectWeakText({ reported: [], fixed: fixedAt('.card:nth-child(2)>button'), passes: [weak], fingerprintOf: gateFingerprint })).toHaveLength(0);
-    expect(collectWeakText({ reported: [], fixed: fixedAt('.list >  .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(0);
-    expect(collectWeakText({ reported: [], fixed: fixedAt('.list > .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(1);
+    expect(collect({ reported: [], fixed: fixedAt('.card:nth-child(2)>button'), passes: [weak], fingerprintOf: gateFingerprint })).toHaveLength(0);
+    expect(collect({ reported: [], fixed: fixedAt('.list >  .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(0);
+    expect(collect({ reported: [], fixed: fixedAt('.list > .card:nth-child(2) button'), passes: [{ ...weak, selector: '.list > .card:nth-child(2) button' }], fingerprintOf: gateFingerprint })).toHaveLength(1);
     // One selector with two different snippets (two documents disagree): ambiguous, so nothing is shown.
-    expect(collectWeakText({ reported: [], fixed: fixedAt(second), passes: [weak, { ...weak, html: '<button>Remove item</button>' }], fingerprintOf: gateFingerprint })).toEqual([]);
+    expect(collect({ reported: [], fixed: fixedAt(second), passes: [weak, { ...weak, html: '<button>Remove item</button>' }], fingerprintOf: gateFingerprint })).toEqual([]);
   });
 
   it('whitespace inside quoted attribute values is significant: no attribution across them (round 4 finding)', () => {
@@ -229,9 +236,9 @@ describe('collectWeakText', () => {
     const fixed = [f({ ruleId: 'button-name', url, path: '/zones', selector: fixedSel, fingerprint: gateFingerprint('button-name', fixedSel, url), html: '<button data-code="Zone  A"></button>' })];
     // Only the weak sibling is in the current evidence (scan JSON keeps weak names only).
     const passes = [{ ruleId: 'button-name', url, selector: weakSel, html: '<button data-code="Zone A">button</button>' }];
-    expect(collectWeakText({ reported: [], fixed, passes, fingerprintOf: gateFingerprint })).toEqual([]);
+    expect(collect({ reported: [], fixed, passes, fingerprintOf: gateFingerprint })).toEqual([]);
     // Control: the identical selector is attributed.
-    expect(collectWeakText({ reported: [], fixed, passes: [{ ...passes[0]!, selector: fixedSel }], fingerprintOf: gateFingerprint }).map((w) => [w.selector, w.text])).toEqual([[fixedSel, 'button']]);
+    expect(collect({ reported: [], fixed, passes: [{ ...passes[0]!, selector: fixedSel }], fingerprintOf: gateFingerprint }).map((w) => [w.selector, w.text])).toEqual([[fixedSel, 'button']]);
   });
 
   it('reads name-rule passes leniently from single, array and envelope documents', () => {
@@ -385,5 +392,32 @@ describe('CLI gate integration and invariance', () => {
     expect(parseArgs(config.argv)).toMatchObject({ ok: true, options: { noWeakTextWarning: true } });
     expect(() => loadEffectiveConfig('ci', ['--no-weak-text-warning=true'], { repoConfig: null, env: {} })).toThrow('takes no value');
     expect(loadEffectiveConfig('scan', [], { repoConfig: 'url: https://site.test/\nnoWeakTextWarning: true\n', env: {} }).argv).not.toContain('--no-weak-text-warning');
+  });
+});
+
+describe('targetKey and violationTargets (round 5 finding)', () => {
+  it('keeps frame and shadow structure apart and verbatim; malformed targets have no identity', () => {
+    expect(targetKey(['#host', 'button'])).not.toBe(targetKey([['#host', 'button']]));
+    expect(targetKey([['#host', 'button']])).not.toBe(targetKey(['#host button']));
+    expect(targetKey([['button']])).toBe(targetKey(['button']));
+    expect(targetKey(['a[title="x  y"]'])).not.toBe(targetKey(['a[title="x y"]']));
+    for (const bad of [[], 'button', [''], [[]], [['#host', 42]], [{ toString: null }], null]) expect(targetKey(bad)).toBeNull();
+  });
+
+  it('indexes baseline name-rule violations by rule, page and flat selector; flat scans without the mark are unknown', () => {
+    const v = (target: unknown) => ({ id: 'button-name', nodes: [{ target, html: '<button></button>' }] });
+    const index = violationTargets([
+      { text: JSON.stringify({ url: 'https://a.test/', violations: [v(['#host', 'button']), v([['#host', 'button']]), { id: 'color-contrast', nodes: [{ target: ['p'], html: '<p/>' }] }] }) },
+      { text: JSON.stringify({ results: [{ url: 'https://b.test/', scanConfig: { source: 'a11ygate scan' }, violations: [v(['#host button'])] }] }) },
+      { text: JSON.stringify({ results: [{ url: 'https://c.test/', scanConfig: { source: 'a11ygate scan' }, nestedTargets: true, violations: [v(['#host button'])] }] }) },
+      { text: '{not json' },
+    ]);
+    expect([...index.keys()].map((k) => k.split('\u0000').join(' | '))).toEqual([
+      'button-name | https://a.test/ | #host button', 'button-name | https://b.test/ | #host button', 'button-name | https://c.test/ | #host button',
+    ]);
+    // Two structures behind one flat selector: ambiguous. A legacy flat scan: unknown. A marked scan: known.
+    expect(index.get('button-name\u0000https://a.test/\u0000#host button')!.size).toBe(2);
+    expect([...index.get('button-name\u0000https://b.test/\u0000#host button')!]).toEqual([null]);
+    expect([...index.get('button-name\u0000https://c.test/\u0000#host button')!]).toEqual([targetKey(['#host button'])]);
   });
 });

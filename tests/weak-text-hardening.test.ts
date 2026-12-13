@@ -14,6 +14,7 @@ import { WEAK_TEXT_MAX_JSON, WEAK_TEXT_MAX_ROWS, type WeakTextWarning } from '@/
 import { advisoryWeakText, run } from '@/packages/cli/src/run';
 import { buildCommentBody } from '@/action/comment.mjs';
 import { makeFinding } from './helpers';
+import type { AxeResults } from '@/lib/types';
 
 // Regression tests for review round 1: the advisory can never change the gate, the exit code, the Action's
 // child-process status or the PR comment's disclaimers, whatever optional evidence or volume it sees.
@@ -423,5 +424,76 @@ describe('scan output keeps bounded name evidence for ci (finding 3; round 2 fin
     expect(on.json.counts).toEqual({ new: 0, fixed: 1, stillOpen: 0 });
     expect(on.markdown).toContain(HEADING);
     expect(on.markdown).toContain('— `img.hero` — finding no longer reported; current name (alt) is "image"');
+  });
+});
+
+describe('fixed-element attribution keeps frame and shadow-DOM structure apart (round 5 finding)', () => {
+  // axe: each top-level target part is a frame, a nested array is a path through shadow roots. Both of these
+  // flatten to the gate selector `#host button` and share one gate fingerprint.
+  const url = 'http://127.0.0.1:4173/';
+  const rule = { id: 'button-name', impact: 'critical', tags: ['wcag2a', 'wcag412'], help: 'Buttons must have discernible text', helpUrl: 'https://dequeuniversity.com/rules/axe/4.14/button-name' };
+  const base = { url, testEngine: { version: '4.14.0' }, toolOptions: { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } } };
+  const IFRAME = ['#host', 'button'];
+  const SHADOW = [['#host', 'button']];
+  const baselineAt = (target: unknown[]) => [{ ...base, timestamp: '2026-12-01T09:00:00.000Z', violations: [{ ...rule, nodes: [{ target, html: '<button></button>' }] }] }];
+  const currentAt = (target: unknown[]) => [{ ...base, timestamp: '2026-12-13T09:00:00.000Z', violations: [], passes: [{ ...rule, nodes: [{ target, html: '<button>button</button>' }] }] }];
+  const nativeAxe = (violations: unknown[], passes: unknown) => ({ testEngine: { version: '4.14.0' }, timestamp: '2026-12-13T09:00:00.000Z', violations, passes }) as Parameters<typeof toAxeResults>[1];
+  const scanReport = (results: AxeResults[]) => ({ tool: 'a11ygate', kind: 'site-scan', schemaVersion: 1, results });
+  const scanBefore = (target: unknown[]) => scanReport([toAxeResults(url, nativeAxe([{ ...rule, nodes: [{ target, html: '<button></button>' }] }], []), 'ua')]);
+  const scanAfter = (target: unknown[]) => scanReport([toAxeResults(url, nativeAxe([], [{ ...rule, nodes: [{ target, html: '<button>button</button>' }] }]), 'ua')]);
+
+  async function expectNoAttribution(current: unknown, baseline: unknown) {
+    const { on, off } = await gateBoth(current, baseline);
+    expectSameGate(on, off);
+    expect(on.code).toBe(0);
+    expect(on.json.verdict).toBe('PASS');
+    expect(on.json.counts).toEqual({ new: 0, fixed: 1, stillOpen: 0 });
+    expect(on.json).not.toHaveProperty('weakText');
+    expect(on.markdown).not.toContain('Weak accessible text');
+  }
+
+  async function expectAttribution(current: unknown, baseline: unknown) {
+    const { on, off } = await gateBoth(current, baseline);
+    expectSameGate(on, off);
+    expect(on.code).toBe(0);
+    expect(on.json.counts).toEqual({ new: 0, fixed: 1, stillOpen: 0 });
+    expect(on.json.weakText.warnings.map((w: WeakTextWarning) => [w.scope, w.selector, w.text])).toEqual([['fixed', '#host button', 'button']]);
+  }
+
+  it('raw axe JSON: an iframe button fixed by removal is never given a shadow-root button\'s name, and vice versa', async () => {
+    await expectNoAttribution(currentAt(SHADOW), baselineAt(IFRAME));
+    await expectNoAttribution(currentAt(IFRAME), baselineAt(SHADOW));
+    // Controls: the same structure on both sides is attributed.
+    await expectAttribution(currentAt(SHADOW), baselineAt(SHADOW));
+    await expectAttribution(currentAt(IFRAME), baselineAt(IFRAME));
+    // A light-DOM descendant selector with the same flat text is a third, different element.
+    await expectNoAttribution(currentAt(['#host button']), baselineAt(IFRAME));
+    await expectNoAttribution(currentAt(SHADOW), baselineAt(['#host button']));
+  });
+
+  it('a11ygate scan JSON records the nested target, so the same holds after scan flattening', async () => {
+    const shadow = scanBefore(SHADOW).results[0]!;
+    expect(shadow.nestedTargets).toBe(true);
+    expect(shadow.violations[0]!.nodes[0]).toEqual({ target: ['#host button'], axeTarget: [['#host', 'button']], html: '<button></button>' });
+    // Frame-only and plain targets are unchanged (no axeTarget).
+    expect(scanBefore(IFRAME).results[0]!.violations[0]!.nodes[0]).toEqual({ target: ['#host', 'button'], html: '<button></button>' });
+    expect(scanAfter(SHADOW).results[0]!.passes![0]!.nodes[0]).toEqual({ target: ['#host button'], axeTarget: [['#host', 'button']], html: '<button>button</button>' });
+    await expectNoAttribution(scanAfter(SHADOW), scanBefore(IFRAME));
+    await expectNoAttribution(scanAfter(IFRAME), scanBefore(SHADOW));
+    await expectNoAttribution(scanAfter(['#host button']), scanBefore(SHADOW));
+    await expectAttribution(scanAfter(SHADOW), scanBefore(SHADOW));
+    await expectAttribution(scanAfter(IFRAME), scanBefore(IFRAME));
+  });
+
+  it('an older scan JSON without recorded structure is never matched (location unknown, no warning)', async () => {
+    // As written before this change: no `nestedTargets` mark and no `axeTarget`.
+    const legacy = (report: ReturnType<typeof scanBefore>) => JSON.parse(JSON.stringify(report, (key, value) => key === 'nestedTargets' || key === 'axeTarget' ? undefined : value));
+    await expectNoAttribution(scanAfter(SHADOW), legacy(scanBefore(SHADOW)));
+    await expectNoAttribution(scanAfter(SHADOW), legacy(scanBefore(IFRAME)));
+    await expectNoAttribution(scanAfter(['#host button']), legacy(scanBefore(['#host button'])));
+    // An axeTarget that does not describe the flat target is not trusted.
+    const forged = scanBefore(IFRAME);
+    (forged.results[0]!.violations[0]!.nodes[0] as { axeTarget?: unknown }).axeTarget = [['#other', 'button']];
+    await expectNoAttribution(scanAfter(SHADOW), forged);
   });
 });
